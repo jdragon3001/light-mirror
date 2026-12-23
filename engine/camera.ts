@@ -1,0 +1,158 @@
+/// <reference types="@webgpu/types" />
+// The camera model: tone curve, noise meter, grain, exposure and white balance. Used by engine.ts; how it fits together:
+//   const cam = new Camera(gpu, w, h);
+//   I = cam.begin(enc, I);                      // picture -> room light; I.clean = same without noise, for reading materials
+//   ... light engine makes lamp, mul, glow ...
+//   cam.finish(enc, {F, smp, lamp, mul, glow, small, out});   // small = lamp picture shrunk about 16x
+//   await cam.measured();                       // optional, Node: wait until the noise meter has digested what it saw
+// Callers upload pictures as plain sRGB-decoded values (host.ts toLinear, WebGPU srgb textures); only this file knows the camera's curve.
+// Inputs.id = camera frame number. Without it every render counts as a new camera frame.
+import type { Gpu } from './gpu.ts';
+
+export interface Curve { contrast: number; knee: number; white: number }
+/** Middle of 26 digital cameras in the DoRF set (tools/camera/fit_curves.py). Fixed on purpose: learning it from the camera's own
+ *  exposure changes was tried and made real cameras worse, because an exposure pair cannot tell contrast from a bigger step (research/camera.md). */
+export const DEFAULT_CURVE: Curve = { contrast: 1.35, knee: 0.4, white: 2 };
+const PIV = 0.2140411;
+const srgbDec = (e: number) => (e <= 0.04045 ? e / 12.92 : ((e + 0.055) / 1.055) ** 2.4), srgbEnc = (y: number) => (y <= 0.0031308 ? y * 12.92 : 1.055 * y ** (1 / 2.4) - 0.055);
+/** picture value 0..1 -> light. Same as decode() in curve.wgsl. */
+export function decode(e: number, c: Curve = DEFAULT_CURVE) { const v = srgbDec(Math.max(0, e)), k = c.knee, T = (c.white - k) / (1 - k); let y = v; if (v > k) { const u = Math.min(1, (v - k) / (1 - k)); y = k + ((1 - k) * 2 * u) / (1 - u + Math.sqrt((1 - u) ** 2 + (4 * u) / (T * T))); } return PIV * (y / PIV) ** (1 / c.contrast); }
+export function encode(L: number, c: Curve = DEFAULT_CURVE) { const k = c.knee, T = (c.white - k) / (1 - k), y = PIV * (Math.max(0, L) / PIV) ** c.contrast; if (y <= k) return srgbEnc(y); const t = Math.min(T, (y - k) / (1 - k)); return srgbEnc(k + ((1 - k) * t * (1 + t / (T * T))) / (1 + t)); }
+
+/** Noise of one camera. sigma[i] = strength of Y, Cb, Cr (0..1 picture values) at brightness i/16; tiles hold its grain. */
+export interface Profile { sigma: number[][]; rho: number; psd: Float32Array[][]; measured: number }
+const N = 32, S = 64, COLS = 8, ROWS = 5, FRAMES = 12, FAR = 6, BINS = 17, T = 256;
+/** Middle of eight real webcams from VCD2 (tools/camera/truth.py), in 1/255. */
+const PRIOR = [[0.9, 0.5, 0.5], [1.3, 0.8, 0.8], [1.6, 0.9, 0.9], [1.7, 0.9, 0.9], [1.7, 0.9, 0.9], [1.6, 0.9, 0.9], [1.5, 0.8, 0.8], [1.4, 0.8, 0.8], [1.3, 0.8, 0.8], [1.2, 0.7, 0.7], [1.1, 0.7, 0.7], [1.0, 0.6, 0.6], [0.9, 0.6, 0.6], [0.8, 0.5, 0.5], [0.7, 0.4, 0.4], [0.5, 0.3, 0.3], [0.1, 0.1, 0.1]].map(r => r.map(v => v / 255));
+/** Stand-in grain: brightness about 1.5 pixels wide, colour blotches about 5. */
+const priorPsd = () => [0, 1].map(() => [0.65, 2, 2].map(s => Float32Array.from({ length: N * N }, (_, i) => { const x = Math.min(i % N, N - (i % N)) / N, y = Math.min((i / N) | 0, N - ((i / N) | 0)) / N; return Math.exp(-4 * Math.PI ** 2 * s * s * (x * x + y * y)) + 1e-4; })));
+
+function fft(re: Float32Array, im: Float32Array, o: number, st: number, n: number, inv: boolean) {
+  for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { const a = o + i * st, c = o + j * st; let t = re[a]; re[a] = re[c]; re[c] = t; t = im[a]; im[a] = im[c]; im[c] = t; } }
+  for (let len = 2; len <= n; len <<= 1) { const an = ((inv ? 2 : -2) * Math.PI) / len; for (let k = 0; k < len / 2; k++) { const wr = Math.cos(an * k), wi = Math.sin(an * k); for (let i = k; i < n; i += len) { const a = o + i * st, b = a + (len / 2) * st, xr = re[b] * wr - im[b] * wi, xi = re[b] * wi + im[b] * wr; re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi; } } }
+}
+function fft2(re: Float32Array, im: Float32Array, n: number, inv = false) { for (let y = 0; y < n; y++) fft(re, im, y * n, 1, n, inv); for (let x = 0; x < n; x++) fft(re, im, x, n, n, inv); }
+const HANN = Float32Array.from({ length: N }, (_, i) => Math.sin((Math.PI * (i + 0.5)) / N) ** 2);
+
+/** Turns small still cut-outs of consecutive camera frames into a noise profile. Same code live and offline. Pure CPU, in small slices. */
+export class NoiseMeter {
+  private sheets: Uint8Array[] = []; private work: Generator<void> | null = null; sessions = 0;
+  private sum = Array.from({ length: BINS }, () => [0, 0, 0, 0, 0]); // brightness bin: weight, var Y, Cb, Cr, var of neighbouring frames (Y)
+  private psd = [0, 1].map(() => [0, 1, 2].map(() => new Float32Array(N * N))); private psdN = [0, 0];
+  get busy() { return this.work !== null; }
+  /** One 512x320 RGBA sheet per camera frame; true when a set is complete and patches should move. */
+  push(sheet: Uint8Array) {
+    const last = this.sheets[this.sheets.length - 1]; if (last) { let same = true; for (let i = 0; i < sheet.length; i += 401) if (sheet[i] !== last[i]) { same = false; break; } if (same) return false; } // the camera repeated a frame
+    this.sheets.push(sheet); if (this.sheets.length < FRAMES) return false; const set = this.sheets; this.sheets = []; if (!this.work) this.work = this.digest(set); return true;
+  }
+  /** Works for about `ms`; true when a new profile is ready. */
+  tick(ms = 1.5) { if (!this.work) return false; const t = performance.now(); do { if (this.work.next().done) { this.work = null; return true; } } while (performance.now() - t < ms); return false; }
+  private *digest(F: Uint8Array[]): Generator<void> {
+    const W = S * COLS * 4, K = S / 16; const cells: { v: number; far: number[]; near: number; move: number; edge: number }[] = []; const quads: { v: number; P: Float32Array[]; ok: number[] }[] = [];
+    const Y = F.map(() => [0, 1, 2].map(() => new Float32Array(S * S)));
+    for (let p = 0; p < COLS * ROWS; p++) {
+      const o = ((p / COLS) | 0) * S * W + (p % COLS) * S * 4;
+      F.forEach((f, t) => { const m = [0, 0, 0], y = Y[t]; for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { const q = o + j * W + i * 4, r = f[q] / 255, g = f[q + 1] / 255, b = f[q + 2] / 255, n = j * S + i; y[0][n] = 0.299 * r + 0.587 * g + 0.114 * b; y[1][n] = -0.168736 * r - 0.331264 * g + 0.5 * b; y[2][n] = 0.5 * r - 0.418688 * g - 0.081312 * b; for (let c = 0; c < 3; c++) m[c] += y[c][n]; } (y as any).m = m.map(x => x / (S * S)); });
+      yield;
+      const M = Y.map(y => (y as any).m as number[]), base = cells.length;
+      for (let cy = 0; cy < K; cy++) for (let cx = 0; cx < K; cx++) {
+        const mean: number[] = []; let gx = 0, gy = 0;
+        for (let t = 0; t < F.length; t++) { let a = 0, l = 0, u = 0; for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) { const v = Y[t][0][(cy * 16 + j) * S + cx * 16 + i]; a += v; if (i < 8) l += v; if (j < 8) u += v; } mean.push(a / 256); gx += (2 * l - a) / 128; gy += (2 * u - a) / 128; }
+        const far = [0, 0, 0]; let near = 0;
+        for (let t = 0; t + FAR < F.length; t++) for (let c = 0; c < 3; c++) { const a = Y[t][c], b = Y[t + FAR][c], d0 = M[t + FAR][c] - M[t][c]; for (let j = 0; j < 16; j++) { let q = (cy * 16 + j) * S + cx * 16; for (let i = 0; i < 16; i++, q++) far[c] += (b[q] - a[q] - d0) ** 2; } }
+        for (let t = 0; t + 1 < F.length; t++) { const a = Y[t][0], b = Y[t + 1][0], d0 = M[t + 1][0] - M[t][0]; for (let j = 0; j < 16; j++) { let q = (cy * 16 + j) * S + cx * 16; for (let i = 0; i < 16; i++, q++) near += (b[q] - a[q] - d0) ** 2; } }
+        const rel = mean.map((x, t) => x - M[t][0]), mr = rel.reduce((a, b) => a + b) / rel.length;
+        cells.push({ v: mean.reduce((a, b) => a + b) / mean.length, far: far.map(x => x / (512 * (F.length - FAR))), near: near / (512 * (F.length - 1)), move: Math.sqrt(rel.reduce((a, b) => a + (b - mr) ** 2, 0) / rel.length), edge: Math.hypot(gx, gy) / F.length });
+      }
+      yield;
+      for (let qy = 0; qy < 2; qy++) for (let qx = 0; qx < 2; qx++) { // grain shape from 32x32 quarters, two far frame pairs each
+        const P = [0, 1, 2].map(() => new Float32Array(N * N)), ok = [0, 1, 4, 5].map(k => base + k + qy * 8 + qx * 2); let v = 0; ok.forEach(k => (v += cells[k].v / 4));
+        for (const t of [0, F.length - FAR - 1]) { const D = [0, 1, 2].map(c => { const a = Y[t][c], b = Y[t + FAR][c], d0 = M[t + FAR][c] - M[t][c], r = new Float32Array(N * N); for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const q = (qy * N + j) * S + qx * N + i; r[j * N + i] = (b[q] - a[q] - d0) * HANN[i] * HANN[j]; } return r; });
+          const z = new Float32Array(N * N); fft2(D[0], z, N); fft2(D[1], D[2], N); // Cb and Cr share one transform
+          for (let i = 0; i < N * N; i++) { const j = ((N - ((i / N) | 0)) % N) * N + ((N - (i % N)) % N); P[0][i] += D[0][i] ** 2 + z[i] ** 2; const ar = (D[1][i] + D[1][j]) / 2, ai = (D[2][i] - D[2][j]) / 2, br = (D[2][i] + D[2][j]) / 2, bi = (D[1][j] - D[1][i]) / 2; P[1][i] += ar * ar + ai * ai; P[2][i] += br * br + bi * bi; } }
+        quads.push({ v, P, ok }); yield;
+      }
+    }
+    // Still and flat: brightness of a cell may wander no more than the calmest quarter of cells does.
+    const calm = [...cells].map(c => c.move).sort((a, b) => a - b)[cells.length >> 2], still = cells.map(c => c.move < Math.max(0.0025, calm * 2) && c.edge < 0.05);
+    const bins: number[][] = Array.from({ length: BINS }, () => []); cells.forEach((c, i) => { if (still[i]) bins[Math.round(c.v * 16)].push(i); });
+    const keep = new Uint8Array(cells.length);
+    bins.forEach((b, i) => { if (b.length < 4) return; const med = b.map(k => cells[k].far[0]).sort((x, y) => x - y)[b.length >> 1]; const s = this.sum[i], old = Math.min(1, 60 / (s[0] + 1e-9)); for (let k = 0; k < 5; k++) s[k] *= old;
+      for (const k of b) if (cells[k].far[0] < med * 2.5) { keep[k] = 1; s[0]++; for (let c = 0; c < 3; c++) s[1 + c] += cells[k].far[c]; s[4] += cells[k].near; } });
+    quads.forEach(q => { if (!q.ok.every(k => keep[k])) return; const cls = q.v < 0.35 ? 0 : 1; this.psdN[cls]++; for (let c = 0; c < 3; c++) { let e = 0; for (const x of q.P[c]) e += x; if (e > 0) for (let i = 0; i < N * N; i++) this.psd[cls][c][i] += q.P[c][i] / e; } });
+    this.sessions++;
+  }
+  profile(): Profile {
+    const known = this.sum.map((s, i) => ({ i, n: s[0], r: [1, 2, 3].map(c => Math.log(Math.max(Math.sqrt(s[c] / Math.max(s[0], 1)), 1e-4) / PRIOR[i][c - 1])) })).filter(k => k.n >= 6);
+    const sigma = PRIOR.map((p, i) => { if (!known.length) return p.map(v => v * 0.7); const a = known.filter(k => k.i <= i).pop(), b = known.find(k => k.i >= i), f = a && b && a !== b ? (i - a.i) / (b.i - a.i) : 0; return p.map((v, c) => v * Math.exp(a && b ? a.r[c] * (1 - f) + b.r[c] * f : (a ?? b)!.r[c])); });
+    let w = 0, n = 0, f = 0; for (const s of this.sum) { w += s[0]; n += s[4]; f += s[1]; } const pr = priorPsd();
+    const enough = this.psdN.map(x => x >= 6); const psd = [0, 1].map(k => (enough[k] ? this.psd[k] : enough[1 - k] ? this.psd[1 - k] : pr[k]).map(p => p.slice()));
+    return { sigma, rho: f > 0 ? Math.min(0.92, Math.max(0, 1 - n / f)) : 0.2, psd, measured: Math.min(1, w / 200) };
+  }
+}
+/** Small random source with a fixed seed, so films repeat exactly. */
+function rng(seed: number) { return () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+/** Seamless 256x256 grain with the measured spectrum: Y, Cb, Cr, each of strength 1. */
+export function grainTile(psd: Float32Array[], seed: number): Float32Array {
+  const out = new Float32Array(T * T * 4), r = rng(seed);
+  for (let c = 0; c < 3; c++) { const re = new Float32Array(T * T), im = new Float32Array(T * T); for (let i = 0; i < T * T; i++) re[i] = Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(2 * Math.PI * r()); fft2(re, im, T);
+    const P = psd[c], k = N / T; let e = 0;
+    for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) { const fx = x * k, fy = y * k, i = fx | 0, j = fy | 0, u = fx - i, v = fy - j, g = (a: number, b: number) => P[(b % N) * N + (a % N)]; const a = x || y ? Math.sqrt((g(i, j) * (1 - u) + g(i + 1, j) * u) * (1 - v) + (g(i, j + 1) * (1 - u) + g(i + 1, j + 1) * u) * v) : 0; re[y * T + x] *= a; im[y * T + x] *= a; }
+    fft2(re, im, T, true); for (const v of re) e += v * v; e = 1 / Math.sqrt(e / (T * T)); for (let i = 0; i < T * T; i++) out[i * 4 + c] = re[i] * e; }
+  return out;
+}
+
+export interface CameraSettings { curve: Curve; exposure: number; balance: number; grain: number; dt: number }
+export class Camera {
+  // Exposure gives back about 60% of the added light in stops, over about half a second; white balance a quarter of the tint, slower (research/camera.md).
+  s: CameraSettings = { curve: DEFAULT_CURVE, exposure: 0.6, balance: 0.25, grain: 1, dt: 0 };
+  readonly meter = new NoiseMeter(); profile: Profile = this.meter.profile();
+  private u: GPUBuffer; private t: Record<string, GPUTexture> = {}; private smp: GPUSampler; private frame = -1; private lastId?: number; private fresh = true; private jump = true; private r = rng(7); private last = 0;
+  private corners = new Float32Array(96); private reads: { b: GPUBuffer; busy: boolean }[] = []; private pend: (() => void)[] = []; private waits: Promise<void>[] = []; private settle = 2; private room?: GPUTexture; private roomOut?: GPUTexture;
+  constructor(private g: Gpu, readonly w: number, readonly h: number) {
+    this.u = g.uniform(64 + 16 * (8 + 17 + 24), 'Cam'); this.smp = g.device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+    for (const n of ['scene', 'clean', 'histA', 'histB']) this.t[n] = g.tex(w, h, 'rgba16float', n); for (const n of ['expoA', 'expoB']) this.t[n] = g.tex(1, 1, 'rgba32float', n);
+    this.t.sheet = g.tex(S * COLS, S * ROWS, 'rgba8unorm', 'sheet'); for (const n of ['tileD', 'tileB']) this.t[n] = g.tex(T, T, 'rgba16float', n);
+    this.move(); this.tiles();
+  }
+  reset() { this.fresh = this.jump = true; }
+  /** Exposure right now: white balance r, g, b and log2 of the exposure. For tests and read-outs. */
+  get exposure() { return this.t.expoA; }
+  setProfile(p: Profile) { this.profile = p; this.tiles(); }
+  private tiles() { ['tileD', 'tileB'].forEach((n, i) => this.g.device.queue.writeTexture({ texture: this.t[n] }, new Uint8Array(new Float16Array(grainTile(this.profile.psd[i], 11 + i)).buffer), { bytesPerRow: T * 8 }, [T, T])); }
+  move() { const [x0, y0, x1, y1] = this.area; for (let i = 0; i < COLS * ROWS; i++) { this.corners[i * 2] = Math.floor(x0 * this.w + this.r() * Math.max(1, (x1 - x0) * this.w - S)); this.corners[i * 2 + 1] = Math.floor(y0 * this.h + this.r() * Math.max(1, (y1 - y0) * this.h - S)); } }
+  begin<X extends { color: GPUTexture; roomColor: GPUTexture; clean?: GPUTexture; id?: number }>(enc: GPUCommandEncoder, I: X): X {
+    const { g, t, smp, u: C } = this; const isNew = I.id === undefined || I.id !== this.lastId; this.lastId = I.id;
+    for (const f of this.pend.splice(0)) f(); // sheets copied by commands that are submitted by now
+    if (this.meter.tick()) this.adopt();
+    if (isNew) { this.frame++; if (this.frame) [t.histA, t.histB] = [t.histB, t.histA]; }
+    const now = performance.now(), dt = this.s.dt || Math.min(0.1, (now - this.last) / 1000); this.last = now;
+    const c = this.s.curve, P = this.profile, rho = P.rho, n = rho < 0.05 ? 1 : 8, U = new Float32Array(this.u.size / 4);
+    U.set([c.contrast, c.knee, c.white, 0.03, this.s.exposure, dt, 0.35, 0.8, this.s.balance, 1.5, this.bloom, this.jump ? 1 : 0, n, this.s.grain, this.fresh ? 0 : 1, this.frame]);
+    // Grain now = a fading mix of the last frames' grain, so it moves like the camera's own.
+    let e = 0; for (let i = 0; i < n; i++) e += rho ** (2 * i); for (let i = 0; i < n; i++) { const q = rng((this.frame - i) * 7919 + 13); U.set([Math.floor(q() * T), Math.floor(q() * T), rho ** i / Math.sqrt(e), 0], 16 + i * 4); }
+    P.sigma.forEach((s, i) => U.set([...s, Math.min(1, Math.max(0, (0.5 - i / 16) / 0.3))], 48 + i * 4)); U.set(this.corners, 116); g.device.queue.writeBuffer(C, 0, U);
+    if (isNew) { g.run(enc, 'develop', 'main', { smp, C, color: I.color, hist: t.histB, outL: t.scene, outClean: t.clean, outHist: t.histA }, t.scene); this.fresh = false; }
+    if (this.room !== I.roomColor || isNew) { this.room = I.roomColor; if (this.roomOut?.width !== I.roomColor.width || this.roomOut?.height !== I.roomColor.height) { this.roomOut?.destroy(); this.roomOut = g.tex(I.roomColor.width, I.roomColor.height, 'rgba16float', 'roomLight'); } g.run(enc, 'develop', 'room', { smp, C, color: I.roomColor, outL: this.roomOut! }, this.roomOut!); }
+    if (isNew && I.color.width === this.w && I.color.height === this.h && this.w > S && this.h > S) this.look(enc, I.color);
+    return { ...I, color: t.scene, clean: t.clean, roomColor: this.roomOut! };
+  }
+  bloom = 0.045;
+  /** Part of the picture the noise meter may look at: x0, y0, x1, y1 as shares. Tests hold the rest back. */
+  area = [0, 0, 1, 1];
+  /** Copies this frame's patches out. Busy for the first seconds, then one set about every ten. */
+  private look(enc: GPUCommandEncoder, color: GPUTexture) {
+    if (this.settle > 0 && --this.settle > 0) return; if (this.meter.busy) return; let r = this.reads.find(x => !x.busy);
+    if (!r) { if (this.reads.length > 3) return; r = { b: this.g.device.createBuffer({ size: S * COLS * 4 * S * ROWS, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false }; this.reads.push(r); }
+    r.busy = true; this.g.run(enc, 'develop', 'patches', { smp: this.smp, C: this.u, color, outP: this.t.sheet }, this.t.sheet); enc.copyTextureToBuffer({ texture: this.t.sheet }, { buffer: r.b, bytesPerRow: S * COLS * 4 }, [S * COLS, S * ROWS]);
+    const x = r, set = this.meter.sessions + ':' + this.corners[0]; this.pend.push(() => { this.waits.push(x.b.mapAsync(GPUMapMode.READ).then(() => { const a = new Uint8Array(x.b.getMappedRange().slice(0)); x.b.unmap(); x.busy = false; if (set === this.meter.sessions + ':' + this.corners[0] && this.meter.push(a)) { this.move(); this.settle = this.meter.sessions < 6 ? 5 : 300; } }).catch(() => { x.busy = false; })); if (this.waits.length > 8) this.waits.shift(); });
+  }
+  private adopt() { this.setProfile(this.meter.profile()); }
+  /** Waits for the meter to finish with everything seen so far (film, tests). */
+  async measured() { for (const f of this.pend.splice(0)) f(); await Promise.all(this.waits.splice(0)); if (this.meter.busy) { while (!this.meter.tick(1e9)); this.adopt(); } return this.profile; }
+  finish(enc: GPUCommandEncoder, b: { F: GPUBuffer; lamp: GPUTexture; mul: GPUTexture; glow: GPUTexture; small: GPUTexture; out: GPUTexture }) {
+    const { g, t, smp, u: C } = this; [t.expoA, t.expoB] = [t.expoB, t.expoA];
+    g.run(enc, 'develop', 'react', { smp, C, color: t.scene, mul: b.mul, lamp: b.small, old: t.expoB, outE: t.expoA }, t.expoA); this.jump = false;
+    g.run(enc, 'camera', 'main', { F: b.F, smp, C, color: t.scene, lamp: b.lamp, mul: b.mul, glow: b.glow, clean: t.histA, expo: t.expoA, tileD: t.tileD, tileB: t.tileB, outC: b.out }, b.out);
+  }
+}
