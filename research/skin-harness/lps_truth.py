@@ -18,6 +18,9 @@ s=0.30/(hi.y-lo.y); c=(lo+hi)/2
 for v in o.data.vertices: v.co=(v.co-c)*s+Vector((0,0,-0.62))
 o.data.update()
 for p in o.data.polygons: p.use_smooth=True
+# The maps are drawn with v up, but the importer turned the model's v over: without this the lips land on the chin
+for uv in o.data.uv_layers:
+    for q in uv.data: q.uv.y=1-q.uv.y
 sc=bpy.context.scene; sc.render.engine='CYCLES'
 pr=bpy.context.preferences.addons['cycles'].preferences; pr.compute_device_type='METAL'; pr.get_devices()
 for d in pr.devices: d.use=d.type=='METAL'
@@ -76,6 +79,19 @@ def go(name,m,spp):
     sc.render.filepath=f'{OUT}/{name}.exr'; bpy.ops.render.render(write_still=True); save(name)
 L={'side':(-.35,.08,-.42),'front':(.15,.18,-.25),'below':(.05,-.3,-.35),'back':(.22,.1,-.85)}
 go('geo',mat('albedo',False),32); go('geobump',mat('white',True),32)
+# the same head in plain room light: a dim room, a big window on the left, a warm ceiling lamp
+for n in w.node_tree.nodes:
+    if n.type=='BACKGROUND': n.inputs[0].default_value=(.22,.21,.2,1)
+lampd.energy=0; amb=[]
+for loc,size,power,col in (((-1.1,.25,.1),.8,9,(.85,.95,1)),((.4,1.3,-.5),.5,4,(1,.82,.62))):
+    a=bpy.data.lights.new('a','AREA'); a.size=size; a.energy=power; a.color=col; q=bpy.data.objects.new('a',a); sc.collection.objects.link(q); amb.append(q)
+    q.location=loc; q.rotation_euler=(Vector((0,0,-.62))-Vector(loc)).to_track_quat('-Z','Y').to_euler()
+go('amb_skin',mat('skin',True),384); go('amb_white',mat('white',False),128)
+# lamps alone again
+for q in amb: bpy.data.objects.remove(q)
+for n in w.node_tree.nodes:
+    if n.type=='BACKGROUND': n.inputs[0].default_value=(0,0,0,1)
+lampd.energy=I*4*math.pi
 ms={k:mat(k,True) for k in('white','spec','sss','skin')}
 for ln,p in L.items():
     lamp.location=p

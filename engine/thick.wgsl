@@ -23,7 +23,7 @@
 // 1 where the same body goes on at q. Something nearer hides the body but does not end it.
 fn same(q: vec2f, d: f32, rad: f32) -> f32 {
   let dq = textureSampleLevel(geo, smp, q, 0).w;
-  let gap = smoothstep(0.5 * rad + 0.010, 0.8 * rad + 0.022, dq - d);
+  let g = max(0.5 * rad + 0.010, 0.035); let gap = smoothstep(g, g * 1.5, dq - d); // cheek 2 cm behind a nose is the same flesh
   return textureSampleLevel(alpha, smp, q, 0).x * (1.0 - gap);
 }
 fn reach(uv: vec2f, dir: vec2f, d: f32, own: f32) -> f32 {
@@ -81,7 +81,7 @@ fn reach(uv: vec2f, dir: vec2f, d: f32, own: f32) -> f32 {
       // Fades out towards the lit side: a hard end here draws a stepped line on the skin.
       o[i] = mix(min(path, 0.06), 0.06, smoothstep(-0.1, 0.1, dot(n, w)));
       if (flesh > 0.02 && path < 0.03) {
-        let sheet = max(1.0 - smoothstep(0.016, 0.034, deep), smoothstep(-0.35, -0.65, dot(n, w)));
+        let sheet = 1.0 - smoothstep(0.012, 0.024, deep); // by thickness alone: one wrong normal must not light up a nose
         glow += flesh * sheet * flesh_glow(P, n, path, Light(l.pos, l.radius, l.rgb));
       }
     }

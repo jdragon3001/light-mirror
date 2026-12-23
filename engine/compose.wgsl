@@ -44,7 +44,7 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
     if (eye > 0.02) {
       var e = EyePoint(P, n, 0.0); var best = 1.0;
       for (var j = 0; j < 2; j++) { let c = F.iris[j]; let dd = distance(c.xyz, P); if (c.w > 0.5 && dd < 0.03 && dd < best) { best = dd; e = eye_point(s, c.xyz, F.gaze.xyz); } }
-      let h = shade_eye(s, l, e); spec += h.specular * v * eye; own += h.diffuse * v * eye;
+      let h = shade_eye(s, l, e); spec += h.specular * v * eye; own += h.diffuse * v * eye * 0.35;
     }
     if (p0.w > 0.02) { spec += shade_lips(s, l).specular * v * p0.w; }
     if (p1.x > 0.02) { spec += shade_cloth(s, l).specular * v * p1.x; }
@@ -55,7 +55,8 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
   // Flesh glows into its own creases, red most: fine relief is softer in red than in blue.
   let relief = mix(vec3f(1), clamp(a / b, vec3f(0.3), vec3f(2.2)), mix(vec3f(1), vec3f(0.45, 0.7, 0.85), min(skin + p0.w, 1.0)));
   if (F.debug == 1.0) { return irr * relief; } if (F.debug == 2.0) { return spec; } if (F.debug == 4.0) { return irr; }
-  return alb * (irr * relief * (1.0 - hair - eye) + own + bnc) + spec;
+  // The white of the eye sits in the lids' shade and scatters light: tie it to the light on the skin around it.
+  return alb * (irr * relief * (1.0 - hair - 0.65 * eye) + own + bnc) + spec;
 }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let sz = textureDimensions(outL); if (any(id.xy >= sz)) { return; }

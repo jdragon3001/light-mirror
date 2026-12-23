@@ -142,11 +142,12 @@ fn grad(p: vec2i, s: i32) -> vec2f { // Sobel at step s, in log units per pixel;
   textureStore(outP, id.xy, vec4f(min(alb, vec3f(0.92)), a));
 
   // Relief: dark is deep. A dip of h millimetres darkens by about h / 0.6 in log light. Grain is told from
-  // pores and creases by size: slopes below what the sensor's noise can make are taken out.
+  // pores and creases by size: slopes below what the sensor's noise can make are taken out,
+  // and so are steep steps in tone: brows, lips and nostrils are paint or shadow, not bumps.
   let mm = 1000.0 * g.w / F.focal; let lm = exp(b.a);
   let sigma = max(F.noise.x, 0.0012) + max(F.noise.y, 0.0035) * sqrt(lm); let grain = sigma / lm; // log units
   var h = vec2f(0); var s = 1;
-  for (var o = 0; o < 3; o++) { let q = grad(p, s); let t = 1.6 * grain * 0.43 / f32(s * s); let e2 = dot(q, q); h += q * e2 / (e2 + t * t + 1e-9) * array<f32, 3>(0.5, 0.3, 0.2)[o]; s *= 2; }
+  for (var o = 0; o < 3; o++) { let q = grad(p, s); let t = 1.6 * grain * 0.43 / f32(s * s); let e2 = dot(q, q); let paint = sqrt(e2) * f32(s) / 0.10; h += q * e2 / (e2 + t * t + 1e-9) / (1.0 + paint * paint) * array<f32, 3>(0.5, 0.3, 0.2)[o]; s *= 2; }
   let slope = clamp(h * F.detail * 4.0 / mm, vec2f(-0.7), vec2f(0.7)) * (1.0 - parts.z) * smoothstep(0.5, 0.95, a);
   textureStore(outN, id.xy, vec4f(normalize(n + vec3f(-slope.x, slope.y, 0)), 0.5));
 

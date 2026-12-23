@@ -7,7 +7,7 @@ export interface Settings {
   geoScale: number; rays: number; steps: number; atrous: number; roomDim: number; roomFill: number; bounce: number;
   detail: number; ambient: number; /* what a white sheet reads in the picture, linear; 0 = guess */ temporal: number; bloom: number; sssSamples: number; debug: number;
 }
-export const FILM: Settings = { geoScale: 1, rays: 48, steps: 160, atrous: 1, roomDim: 1, roomFill: 0.004, bounce: 1, detail: 0.15, ambient: 0, temporal: 0, bloom: 0.08, sssSamples: 64, debug: 0 };
+export const FILM: Settings = { geoScale: 1, rays: 48, steps: 160, atrous: 1, roomDim: 1, roomFill: 0.004, bounce: 1, detail: 0.05, ambient: 0, temporal: 0, bloom: 0.08, sssSamples: 64, debug: 0 };
 export const LIVE: Settings = { ...FILM, geoScale: 0.5, rays: 4, steps: 40, atrous: 3, temporal: 0.75, sssSamples: 20 };
 
 /** Face pose in camera space: eye centres, viewing direction, face axes. */
