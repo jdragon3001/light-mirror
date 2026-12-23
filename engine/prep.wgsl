@@ -168,7 +168,7 @@ var<workgroup> gx: array<vec3f, 9>; var<workgroup> gm: vec4f; // the fit so far;
   var white = F.ambient;
   if (white <= 0.0) { white = pow(hot / f32(sz.x * sz.y), 1.0 / 6.0) / 0.6;
     // A bright window across the room says nothing about the light on the face: the walls beside the head do. Walls and furniture send back about a third.
-    var backlit = 0.0; if (seenHead) { let beside = clamp(3.2 * exp(by.y / by.x), 0.4 * white, white); backlit = smoothstep(0.8, 0.5, beside / white); white = beside; } if (W > 4.0) { white = clamp(white, m / 0.38, m / mix(0.06, 0.16, backlit)); /* a face against the light is in shade, not dark-skinned */ } white = clamp(white, 0.02, 1.2); }
+    var backlit = 0.0; if (seenHead) { let beside = clamp(3.2 * exp(by.y / by.x), 0.4 * white, white); backlit = smoothstep(0.8, 0.5, beside / white); white = beside; } if (W > 4.0) { white = clamp(white, m / 0.38, m / mix(0.06, 0.1, backlit)); /* A face against the light is dark-skinned or in shade; brightness cannot tell which. 0.16 made dark-skinned 660c889ca656 light orange, 0.06 made light-skinned 2882d29980db and 71e22a082b30 (p12) dark brown. Test a change on these three and bc8766750010. */ } white = clamp(white, 0.02, 1.2); }
   // Walls stand further from the old light than the person, so by the person's white they read too dark and would
   // take too little of the lamp. Rooms send back about half the light on average; lift them towards that.
   let roomUp = clamp(0.6 * white / max(sqrt(all2 / f32(sz.x * sz.y)), 1e-4), 1.0, 2.1);
