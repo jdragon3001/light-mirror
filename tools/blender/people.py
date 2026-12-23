@@ -197,11 +197,11 @@ def brows(head, E, eyes, tree, mat, n=1500, seed=3):
     def w(p):
         d = np.zeros(len(p))
         for c in eyes:
-            s = np.sign(c[0] - E[0]); u = (p[:, 0] - c[0]) * s; z = p[:, 2] - c[2] - (.0195 + .0035 * np.sin(np.clip((u + .018) / .046, 0, 1) * 2.6)); d += (u > -.018) * (u < .027) * np.clip(1.3 - np.abs(z) / (.0042 - .0022 * np.clip(u / .027, 0, 1)), 0, 1) * (p[:, 1] < E[1] + .04)
+            s = np.sign(c[0] - E[0]); u = (p[:, 0] - c[0]) * s; z = p[:, 2] - c[2] - (.0195 + .0035 * np.sin(np.clip((u + .018) / .046, 0, 1) * 2.6)); d += np.clip((u + .019) / .009, 0, 1) * (u < .027) * np.clip(1.3 - np.abs(z) / (.0042 - .0022 * np.clip(u / .027, 0, 1)), 0, 1) * (p[:, 1] < E[1] + .04)
         return d
     V = world_verts(head); r = np.random.default_rng(seed); near_ = (np.abs(V[:, 2] - E[2] - .02) < .02) * (V[:, 1] < E[1] + .04) + 0.
     return grow(head, n * 14, near_, .0085, lambda p, nn: np.stack([np.sign(p[:, 0] - E[0]), 0 * p[:, 0], .35 + 0 * p[:, 0]], 1), tree, seed, 6, lift=.18, radius=3.6e-5, name='brow', mat=mat, gap=.0003, allow=lambda p, nn, uv: r.random(len(p)) < w(p), jitter=.18)
-def beard(head, E, lip, tree, mat, n=26000, length=.012, seed=4, curl=.25, low=.115):
+def beard(head, E, lip, tree, mat, n=26000, length=.012, seed=4, curl=.25, low=.100):
     L = np.array(lip); lo, hi, lc = L.min(0), L.max(0), L.mean(0); r = np.random.default_rng(seed)
     def ok(p, nn, uv):
         x, z = np.abs(p[:, 0] - E[0]), p[:, 2]; line = lc[2] - .004 + .062 * np.clip((x - .034) / .032, 0, 1) ** 1.3

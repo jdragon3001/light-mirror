@@ -20,7 +20,11 @@ def N(nt, kind, **kw):
         else: n.inputs[k.replace('_', ' ')].default_value = v
     return n
 def img(path, colour=True):
-    i = bpy.data.images.load(path, check_existing=True); i.colorspace_settings.name = ('Linear Rec.709' if path.endswith('.exr') else 'sRGB') if colour else 'Non-Color'; return i
+    """One datablock per file AND colour space: sharing one made a skin map used as relief turn its own colour pale."""
+    cs = ('Linear Rec.709' if path.endswith('.exr') else 'sRGB') if colour else 'Non-Color'; key = path + '|' + cs
+    for i in bpy.data.images:
+        if i.get('key') == key: return i
+    i = bpy.data.images.load(path, check_existing=False); i['key'] = key; i.colorspace_settings.name = cs; return i
 def tex(nt, path, colour=True, vec=None, box=False):
     t = N(nt, 'TexImage'); t.image = img(path, colour)
     if box: t.projection = 'BOX'; t.projection_blend = 0.25
