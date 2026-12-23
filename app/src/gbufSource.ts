@@ -1,5 +1,5 @@
 // Test source: plays one saved G-buffer folder as if it were a camera. Used by checks and by the "no camera" demo.
-import type { Perception, Seen } from './types.ts';
+import type { Perception, Seen } from './types.ts'; import { stretchFor, stretched } from '../../engine/wall.ts';
 const lin = new Float32Array(256).map((_, i) => { const x = i / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
 export async function gbufSource(device: GPUDevice, base: string): Promise<Perception> {
   const get = async (f: string) => { const r = await fetch(`${base}/${f}`); return r.ok && !(r.headers.get('content-type') ?? '').includes('text/html') ? r : null; };
@@ -11,7 +11,7 @@ export async function gbufSource(device: GPUDevice, base: string): Promise<Perce
   const n = size('parts')[0] * size('parts')[1]; const p0 = new Uint8Array(n * 4), p1 = new Uint8Array(n * 4);
   if (soft) { const s = new Uint8Array(await soft.arrayBuffer()); for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) { p0[i * 4 + k] = s[i * 8 + k]; p1[i * 4 + k] = s[i * 8 + 4 + k]; } }
   else new Uint8Array(await partsR!.arrayBuffer()).forEach((p, i) => { if (p >= 1 && p <= 4) p0[i * 4 + p - 1] = 255; else if (p >= 5 && p <= 8) p1[i * 4 + p - 5] = 255; });
-  const [rw, rh] = bd ? size('bg_depth') : size('depth'), [nw, nh] = size('bg_normal'); const rd = bd ?? depth!; const rg = new Float16Array(rw * rh * 4);
+  const [rw, rh] = bd ? size('bg_depth') : size('depth'), [nw, nh] = size('bg_normal'); const rd = bd ? stretched(bd, stretchFor(bd, rw, rh, meta.face?.origin, 0.5 / Math.tan(meta.fovY / 2))) : depth!; const rg = new Float16Array(rw * rh * 4);
   for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) { const i = y * rw + x, j = (Math.min(nh - 1, Math.floor(((y + 0.5) * nh) / rh)) * nw + Math.min(nw - 1, Math.floor(((x + 0.5) * nw) / rw))) * 3; rg.set(bn ? [bn[j], bn[j + 1], bn[j + 2], rd[i]] : [0, 0, 1, rd[i]], i * 4); }
   const cw = 160, ch = Math.round((160 * h) / w), [dw, dh] = size('depth'), [aw, ah] = size('alpha'); const pick = (a: Float32Array, sw: number, sh: number) => Float32Array.from({ length: cw * ch }, (_, i) => a[Math.floor((((i / cw) | 0) + 0.5) * sh / ch) * sw + Math.floor(((i % cw) + 0.5) * sw / cw)]);
   const seen: Seen = { id: 1, time: 0, width: w, height: h, fovY: meta.fovY, face: meta.face, person: true,

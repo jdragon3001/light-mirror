@@ -3,7 +3,7 @@
 //  - person shape (normals, depth, matte): a large network on the Neural Engine, through the small local helper
 //  - the room (MoGe-2): the same helper, now and then
 import type { FaceSight, PartsSight } from './sight.ts';
-import { Euro, extend, fill, pushBack, lookAt, median, mogeDepth, steepness, type V3 } from './solve.ts';
+import { WallHold, stretched } from '../../../engine/wall.ts'; import { Euro, extend, fill, pushBack, lookAt, median, mogeDepth, steepness, type V3 } from './solve.ts';
 const me = self as any;
 interface Net { w: number; h: number; outs: number[][] }
 export interface View { x: number; y: number; w: number; h: number } // in picture uv; may reach past the picture
@@ -70,7 +70,7 @@ async function frame({ id, t, bitmap, view }: { id: number; t: number; bitmap: I
   for (let y = 0; y < CH; y++) for (let x = 0; x < CW; x++) { const i = y * CW + x, u = (x + 0.5) / CW, v = (y + 0.5) / CH, inside = u > view.x && u < view.x + view.w; let z = 2, seen = 0; if (roomOut) { const j = Math.min(RH - 1, (v * RH) | 0) * RW + Math.min(RW - 1, (u * RW) | 0); z = roomOut.geo[j * 4 + 3]; seen = roomOut.known[j]; } const a = inside && person ? Math.min(1, Math.max(0, M[cell(u, v)])) : 0; cpu.roomDepth[i] = z; cpu.roomKnown[i] = seen; cpu.alpha[i] = a * 255; cpu.depth[i] = a > 0.5 ? dist * rel(u, v) : z; }
   const raw = new Uint16Array(b, 8), geo = new Uint16Array(N * 4); for (let i = 0, j = 0; i < N; i++, j += 4) { geo[j] = raw[N + i]; geo[j + 1] = raw[2 * N + i]; geo[j + 2] = raw[3 * N + i]; geo[j + 3] = raw[i]; } const matte = raw.slice(4 * N, 5 * N), t5 = performance.now();
   const out: Report = { kind: 'seen', id, t, view, person, w: n.w, h: n.h, geo, matte, sw, sh, share, other, rot, dist, steep, mid, px, pose, cpu, moved: roomMoved, ms: { read: t1 - t0, face: fs.ms, parts: ps.ms, 'shape trip': took, shape: new Float32Array(b, 4, 1)[0], solve: t5 - t4, all: t5 - t0 } }; const cover = (u: number, v: number) => (u > view.x && u < view.x + view.w ? M[cell(u, v)] : 0), ourZ = person && pose ? (u: number, v: number) => dist * rel(u, v) : null;
-  for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) hidden[y * GW + x] = person ? Math.max(cover((x + 0.2) / GW, (y + 0.5) / GH), cover((x + 0.8) / GW, (y + 0.5) / GH)) : 0; me.postMessage(out, [geo.buffer, matte.buffer, share.buffer, other.buffer]); const rb = await room; if (rb) roomStep(rb, aspect, cover, ourZ);
+  for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) hidden[y * GW + x] = person ? Math.max(cover((x + 0.2) / GW, (y + 0.5) / GH), cover((x + 0.8) / GW, (y + 0.5) / GH)) : 0; me.postMessage(out, [geo.buffer, matte.buffer, share.buffer, other.buffer]); if (wallZ && wall.step(wallZ, RW, RH, pose?.origin ?? null, F, t)) sendRoom(); const rb = await room; if (rb) roomStep(rb, aspect, cover, ourZ);
 }
 
 // ---- The room: many looks at a still scene, put on one scale, holes filled with what lies round them.
@@ -93,6 +93,8 @@ function roomStep(b: ArrayBuffer, aspect: number, cover: (u: number, v: number) 
   for (let i = 0; i < RW * RH; i++) if (ok[i]) { seen[i] = Math.min(12, seen[i] + 1); const k = 1 / seen[i]; for (let c = 0; c < 4; c++) sum[i * 4 + c] += (now[i * 4 + c] * (c === 3 ? align : 1) - sum[i * 4 + c]) * k; }
   const known = Float32Array.from(seen, v => (v > 0 ? 1 : 0)), full = fill(sum, known, RW, RH, 4); extend(full, sum, known, RW, RH, RW * 0.035); const geo = new Float32Array(full.length), deep = new Float32Array(RW * RH), need = new Float32Array(RW * RH);
   for (let i = 0; i < RW * RH; i++) { const x = full[i * 4], y = full[i * 4 + 1], z = full[i * 4 + 2], l = Math.hypot(x, y, z) || 1; geo[i * 4] = x / l; geo[i * 4 + 1] = y / l; geo[i * 4 + 2] = z / l; deep[i] = scale / Math.max(full[i * 4 + 3], 0.02); const U = ((i % RW) + 0.5) / RW, V = (((i / RW) | 0) + 0.5) / RH; if (ourZ && cover(U, V) > 0.5) need[i] = ourZ(U, V) + 0.03; }
-  pushBack(deep, need, RW, RH); for (let i = 0; i < RW * RH; i++) geo[i * 4 + 3] = deep[i];
-  roomOut = { geo, known: Uint8Array.from(known) }; const half = Float16Array.from(geo); me.postMessage({ kind: 'room', w: RW, h: RH, geo: half }, [half.buffer]);
+  pushBack(deep, need, RW, RH); roomOut = { geo, known: Uint8Array.from(known) }; wallZ = deep; wall.fresh(); sendRoom();
 }
+// The wall as measured, and how far it stands back for the head in front of it.
+const wall = new WallHold(); let wallZ: Float32Array | null = null;
+function sendRoom() { const z = stretched(wallZ!, wall.now), geo = roomOut!.geo; for (let i = 0; i < RW * RH; i++) geo[i * 4 + 3] = z[i]; const half = Float16Array.from(geo); me.postMessage({ kind: 'room', w: RW, h: RH, geo: half }, [half.buffer]); }

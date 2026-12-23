@@ -1,7 +1,7 @@
 // Node host for the light engine (Dawn): loads G-buffer folders, renders, writes pictures.
 import { create, globals } from 'webgpu';
 import fs from 'node:fs'; import path from 'node:path'; import { execFileSync, spawnSync } from 'node:child_process';
-import { PIXELS } from '../engine/camera.ts'; import { LightEngine, FILM, type Inputs, type Lamp, type Prop, type Settings } from '../engine/engine.ts';
+import { PIXELS } from '../engine/camera.ts'; import { stretchFor, stretched, type Stretch } from '../engine/wall.ts'; import { LightEngine, FILM, type Inputs, type Lamp, type Prop, type Settings } from '../engine/engine.ts';
 import type { Sources } from '../engine/gpu.ts';
 Object.assign(globalThis, globals);
 export const ROOT = path.resolve(import.meta.dirname, '..');
@@ -46,6 +46,13 @@ export async function readback(d: GPUDevice, t: GPUTexture): Promise<Uint8Array>
 }
 const f32 = (f: string) => { const b = fs.readFileSync(f); return new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4); };
 export interface Loaded { inputs: Inputs; w: number; h: number; fovY: number; meta: any; color: { w: number; h: number; data: Uint8Array } }
+/** How far the room behind this person must be moved back (engine/wall.ts). In a clip one answer for all frames, from the one with the head furthest away, so the wall stands still. */
+const stretches = new Map<string, Stretch>();
+export function roomStretch(dir: string): Stretch {
+  const clip = /^f\d+$/.test(path.basename(dir)), at = clip ? path.dirname(dir) : dir, was = stretches.get(at); if (was) return was; let far = dir, m: any = null;
+  for (const d of clip ? fs.readdirSync(at).filter(f => /^f\d+$/.test(f)).map(f => path.join(at, f)) : [dir]) { const p = path.join(d, 'meta.json'); if (!fs.existsSync(p) || !fs.existsSync(path.join(d, 'bg_depth.f32'))) continue; const q = JSON.parse(fs.readFileSync(p, 'utf8')); if (q.face?.origin && (!m || q.face.origin[2] < m.face.origin[2])) { m = q; far = d; } }
+  const [w, h] = m?.maps?.bg_depth ?? [m?.width, m?.height], s = m ? stretchFor(f32(path.join(far, 'bg_depth.f32')), w, h, m.face.origin, 0.5 / Math.tan(m.fovY / 2)) : { k: 1, eye: 0, wall: 1 }; stretches.set(at, s); return s;
+}
 /** Reads one G-buffer folder (docs/ARCHITECTURE.md) onto the GPU. */
 export function loadG(d: GPUDevice, dir: string): Loaded {
   const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')); const color = readImage(path.join(dir, 'color.png')); const { w, h } = color;
@@ -56,7 +63,7 @@ export function loadG(d: GPUDevice, dir: string): Loaded {
   if (has('parts_soft.u8')) { const q = fs.readFileSync(path.join(dir, 'parts_soft.u8')); for (let i = 0; i < parts.length; i++) for (let k = 0; k < 4; k++) { p0[i * 4 + k] = q[i * 8 + k]; p1[i * 4 + k] = q[i * 8 + 4 + k]; } }
   else parts.forEach((p, i) => { if (p >= 1 && p <= 4) p0[i * 4 + p - 1] = 255; else if (p >= 5 && p <= 8) p1[i * 4 + p - 5] = 255; });
   const roomC = has('bg_color.png') ? readImage(path.join(dir, 'bg_color.png')) : color;
-  let bd = dw, bh = dh, bz = depthA; if (has('bg_depth.f32')) { bz = f32(path.join(dir, 'bg_depth.f32')); [bd, bh] = size('bg_depth'); }
+  let bd = dw, bh = dh, bz = depthA; if (has('bg_depth.f32')) { bz = f32(path.join(dir, 'bg_depth.f32')); [bd, bh] = size('bg_depth'); bz = stretched(bz, roomStretch(dir)); }
   const [bnw, bnh] = size('bg_normal'); const bn = has('bg_normal.f32') ? f32(path.join(dir, 'bg_normal.f32')) : null; const rg = new Float16Array(bd * bh * 4);
   for (let y = 0; y < bh; y++) for (let x = 0; x < bd; x++) {
     const i = y * bd + x; let n = [0, 0, 1];
