@@ -22,6 +22,7 @@ Files per subject in `data/truth/<subject>/`; read them with `tools/truth.py`.
 |---|---|---|---|
 | `emily_fair` | Digital Emily 2 scan; face and skin colour as captured, hair, eyes and clothes added | light side, shadows, skin light, hair glow | fine hair (48 samples, denoised); `albedo` is 0 on shelf, picture and chair |
 | `man_deep_beard` | MakeHuman, invented person | light side, shadows, exposure of dark skin | skin gloss and pores: looks waxy |
+| `woman_brown` | MakeHuman, invented person, light-to-middle brown skin, head turned 14 degrees | light side, shadows, middle skin exposure | eyes and lid edges (orange rim in `lamp_02`), brows |
 | `room_desk` | nobody in it, camera tilted down 16 degrees | desk and wall planes, edges | |
 
 Rule from the lead: a scan of a real person is never recoloured or reshaped. Other skin tones come from invented people.
