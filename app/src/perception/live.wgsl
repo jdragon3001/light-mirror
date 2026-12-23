@@ -89,16 +89,18 @@ fn handAt(uv: vec2f, z: f32) -> f32 {
 @compute @workgroup_size(8, 8) fn fit(@builtin(global_invocation_id) id: vec3u) {
   let sz = textureDimensions(o16); if (any(id.xy >= sz)) { return; }
   let q0 = (vec2f(id.xy) + 0.5) / vec2f(sz); let px = 1.0 / vec2f(sz);
-  var m = vec3f(0); var p = 0.0; var mp = vec3f(0); var rr = vec3f(0); var gb = vec3f(0); var n = 0.0; // rr: xx xy xz, gb: yy yz zz
+  var m = vec3f(0); var p = 0.0; var mp = vec3f(0); var rr = vec3f(0); var gb = vec3f(0); var n = 0.0; var lo = 1.0; var hi = 0.0; // rr: xx xy xz, gb: yy yz zz
   let R = i32(S.x);
   for (var y = -R; y <= R; y++) { for (var x = -R; x <= R; x++) {
     let q = q0 + vec2f(f32(x), f32(y)) * px; let at = L.crop.xy + q * L.crop.zw; let I = textureSampleLevel(a, smp, at, 0).rgb; let v = textureSampleLevel(b, smp, inCrop(at + textureSampleLevel(d, smp, at, 0).xy), 0).x;
-    m += I; p += v; mp += I * v; rr += I.x * I; gb += vec3f(I.y * I.y, I.y * I.z, I.z * I.z); n += 1.0; } }
+    if (abs(x) < 3 && abs(y) < 3) { lo = min(lo, v); hi = max(hi, v); } m += I; p += v; mp += I * v; rr += I.x * I; gb += vec3f(I.y * I.y, I.y * I.z, I.z * I.z); n += 1.0; } }
   m /= n; p /= n; mp = mp / n - m * p; let e = 6e-4;
   let xx = rr.x / n - m.x * m.x + e; let xy = rr.y / n - m.x * m.y; let xz = rr.z / n - m.x * m.z; let yy = gb.x / n - m.y * m.y + e; let yz = gb.y / n - m.y * m.z; let zz = gb.z / n - m.z * m.z + e;
   let c0 = vec3f(yy * zz - yz * yz, xz * yz - xy * zz, xy * yz - xz * yy); let c1 = vec3f(c0.y, xx * zz - xz * xz, xy * xz - xx * yz); let c2 = vec3f(c0.z, c1.z, xx * yy - xy * xy);
   let det = xx * c0.x + xy * c0.y + xz * c0.z; let k = vec3f(dot(c0, mp), dot(c1, mp), dot(c2, mp)) / max(det, 1e-12);
-  textureStore(o16, id.xy, vec4f(k, p - dot(k, m)));
+  // Away from its outline the network is sure. There its own word counts: where person and background have one colour (black hair, headphones before a black chair) the fit finds nothing to follow and would spread a fog.
+  let sure = max(smoothstep(0.65, 0.85, lo), 1.0 - smoothstep(0.05, 0.25, hi));
+  textureStore(o16, id.xy, mix(vec4f(k, p - dot(k, m)), vec4f(0, 0, 0, select(0.0, 1.0, lo > 0.5)), sure));
 }
 // a = raw frame, b = coefficients, c = last matte (r), d = last raw frame; o32 = matte
 @compute @workgroup_size(8, 8) fn matte(@builtin(global_invocation_id) id: vec3u) {
