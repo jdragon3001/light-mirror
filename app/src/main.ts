@@ -42,7 +42,7 @@ async function boot() {
   import('./physics/index.ts').then(async m => { world = await m.createWorld(); world.on('hit', e => sound?.hit(e)); world.on('break', e => sound?.break(e)); if (seen) world.setRoom(seen); }).catch(e => console.warn('physics', e));
   import('./sound/index.ts').then(m => { sound = m.createSound(); addEventListener('pointerdown', () => sound.resume(), { once: true }); }).catch(e => console.warn('sound', e));
 
-  let engine: LightEngine | null = null, lastRoom = 0, last = performance.now(), shown = 0, busy = 0, slow = 0; const times: number[] = [];
+  let engine: LightEngine | null = null, bodyId = -1, lastRoom = 0, last = performance.now(), shown = 0, busy = 0, slow = 0; const times: number[] = [];
   const frame = (now: number) => {
     requestAnimationFrame(frame); const dt = Math.min(0.05, (now - last) / 1000); last = now;
     const s = eyes.latest(); if (!s) { view.gate(eyes.label || 'Learning to see you', 0.1 + 0.85 * eyes.progress); return; }
@@ -50,7 +50,8 @@ async function boot() {
     seen = s; if (!engine || engine.w !== s.width || engine.h !== s.height) engine = new LightEngine(device, SHADERS, s.width, s.height, { ...LIVE });
     if (s.face) head = head.map((v, i) => v + ((s.face!.origin[i] - (i === 2 ? 0.07 : 0)) - v) * Math.min(1, dt * 6)) as V3;
     if (world && now - lastRoom > 1500) { lastRoom = now; world.setRoom(s); }
-    handStates = hands?.update(now) ?? []; move(dt); world?.step(dt, handStates);
+    if (world && s.id !== bodyId) { bodyId = s.id; world.setBody(s); }
+    handStates = hands?.update(s.time || now) ?? []; move(dt); world?.step(dt, handStates);
     const o = world?.orb(); if (o?.held && held !== 'orb') { goal = [...o.pos]; orb = [...o.pos]; auto = false; }
     const l = LOOKS.find(l => l.id === ui.look)!, t = now / 1000; lamps = l.make(orb, t, l.power * 2 ** ui.bright, colorTouched || !l.color ? hue(ui.warm) : l.color, head);
     for (const f of world?.orbs() ?? []) if (lamps.length < 4) lamps.push({ pos: f.pos, radius: f.radius, rgb: f.rgb });

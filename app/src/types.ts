@@ -35,7 +35,7 @@ export interface Hands { start(video: HTMLVideoElement, fovY: number): void; upd
 /** app/src/physics/index.ts exports `createWorld(): Promise<World>` */
 export type BallKind = 'rubber' | 'steel' | 'pingpong' | 'water' | 'glass' | 'filament';
 export interface World {
-  setRoom(seen: Seen): void;              // called when the room estimate improves
+  setRoom(seen: Seen): void; setBody(s: Seen): void;              // called when the room estimate improves
   setOrb(pos: V3): void;                  // the light also takes part: it can be grabbed
   orb(): { pos: V3; held: boolean };
   spawn(kind: BallKind, pos?: V3): number;

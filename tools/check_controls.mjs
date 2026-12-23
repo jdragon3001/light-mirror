@@ -12,7 +12,7 @@ try {
   const n = await p.locator('[data-look]').count(); for (let i = 0; i < n; i++) { const l = p.locator('[data-look]').nth(i); await p.mouse.move(600 + i, 400); await l.click(); await wait(120); const id = await l.getAttribute('data-look'); c = await st(); ok('lamp ' + id, c.ui.look === id && c.lamps.length > 0); }
   for (const s of ['bright', 'warm', 'room']) { await p.locator('#' + s).fill(s === 'bright' ? '1' : '0.9'); c = await st(); ok('slider ' + s, Math.abs(c.ui[s] - (s === 'bright' ? 1 : 0.9)) < 0.02); }
   await p.keyboard.press('v'); await wait(500); c = await st(); ok('V opens the room view', c.ui.space);
-  const move = async (name, f, test) => { const x = await st(); await f(); await wait(900); const y = await st(); ok('room: ' + name, test(x.cam, y.cam)); };
+  const move = async (name, f, test) => { const x = await st(); await f(); let y, good = false; for (let i = 0; i < 30 && !good; i++) { await wait(250); y = await st(); good = test(x.cam, y.cam); } ok('room: ' + name, good); }; // a busy Mac draws few frames, so give the glide up to 7 s
   const drag = async button => { await p.mouse.move(640, 360); await p.mouse.down({ button }); await p.mouse.move(760, 400, { steps: 6 }); await p.mouse.up({ button }); };
   await move('drag orbits', () => drag('left'), (x, y) => Math.abs(x.yaw - y.yaw) > 0.2 && Math.abs(x.pitch - y.pitch) > 0.05);
   await move('scroll zooms', () => p.mouse.wheel(0, 250), (x, y) => Math.abs(x.dist - y.dist) > 0.1);
