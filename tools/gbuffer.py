@@ -186,7 +186,7 @@ def understand(rgb, fov=None, face=None, lock=None, room=True):
     if face is not None: l = face['px']; cx, cy = l[:, 0].mean(), l[:, 1].mean(); size = np.ptp(l[:, 1])
     else: cx, cy, size = W / 2, H / 2, H / 3
     if lock is not None: cx, cy, size = lock
-    cams = [Cam(f, W, H, np.clip(cx, H * .55, W - H * .55) if W > 1.1 * H else W / 2, H / 2, .55 * H if W > H else .55 * W, 512)]
+    cams = [Cam(f, W, H, np.clip(cx, H * .55, W - H * .55) if W > 1.1 * H else W / 2, H / 2, .55 * H, 512)]
     if face is not None and size < .6 * H: cams.append(Cam(f, W, H, cx, cy - .12 * size, size * 1.05, 512))
     if W > 1.2 * H: cams.insert(0, Cam(f, W, H, W / 2, H / 2, W / 2, 512))   # shoulders and hands that reach past the body view
     A = np.zeros((H, W), 'f4'); N = np.zeros((H, W, 3), 'f4'); geo = []
