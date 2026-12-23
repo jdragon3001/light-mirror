@@ -12,6 +12,12 @@ Judge as a photographer who has never heard of this project. Never judge work yo
 
 | Seen | Usual cause | Where |
 | --- | --- | --- |
+| Jagged, map-like patches on lit skin | old shine cut out too hard, compression blocks lit up | `engine/prep.wgsl` |
+| Hair flat, tan or see-through, cut-out edge | hair direction unsure, matte too crisp | `engine/compose.wgsl`, `matte.wgsl` |
+| Rainbow line on hair or outline | colours of the edge not separated from the old wall | `engine/matte.wgsl` |
+| Lamp a flat white disc, or sharper than the room | no hot middle, no lens softness | `engine/compose.wgsl` (lamp body), `camera.wgsl`, `bloom.wgsl` |
+| Dark parts smooth while the rest has grain | noise not put back | `engine/camera.wgsl`, `camera.ts` |
+| Skin orange-red or ashy | skin colour read wrongly | `skinTone()` in `engine/prep.wgsl` |
 | Skin like plastic | shine too wide, no scattering | `engine/material.wgsl`, `sss.wgsl` |
 | Red patches | flesh thought too thin | `engine/thick.wgsl` |
 | Shadow in the wrong place | face depth too flat | `tools/gbuffer.py`, look at `sheet.jpg` |

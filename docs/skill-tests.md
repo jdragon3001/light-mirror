@@ -11,3 +11,7 @@ Scored on: did it follow the words, would a photographer believe it, anything cl
 
 ## light-critic (refine)
 Five pictures with one planted or known fault each: lamp on the wrong side of the nose shadow; too much red in the ears; missing grain in the shadows; coloured fringe on hair; featureless disc for a lamp. Request: "What is wrong with this picture and what should we change first?" Scored on: named the planted fault first, named the right cause and file, invented no fault.
+
+## Results
+- **light-critic, 2026-12-23:** did not pass its own bar (4 wins of 5). Skill side: 2 wins, 1 loss, 2 ties; it named the planted fault first in 5 of 5, the side without it in 3 of 5 clearly. The table of faults in the skill was extended just before the test and covers the planted ones, so even this is a kind result.
+- **relight:** not run yet.
