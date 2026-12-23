@@ -19,3 +19,5 @@ input[type=range] { appearance: none; height: 4px; border-radius: 4px; backgroun
 #stats { position: fixed; left: 16px; bottom: 16px; font: 11px/1.5 ui-monospace, monospace; color: var(--soft); white-space: pre; display: none }
 @media (max-width: 1080px) { #dock { overflow-x: auto; justify-content: start } .pick { min-width: 50px } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important } }
+
+#angles{position:fixed;right:16px;top:60px;display:none;gap:8px}body.space #angles{display:flex}body.idle #angles{opacity:0;pointer-events:none}

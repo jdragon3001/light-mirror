@@ -6,7 +6,7 @@ const START: UI = { look: 'orb', bright: 0, warm: 0.12, room: 0.55, muted: false
 const ui: UI = { ...START }; const orbit = new Orbit();
 let world: World | null = null, hands: Hands | null = null, sound: any = null, handStates: HandState[] = [];
 let orb: V3 = [0.26, 0.05, -0.5], goal: V3 = [...orb], auto = true, autoT = 0, head: V3 = [0, 0, -0.65], held: 'orb' | number | null = null, seen: Seen | null = null, holdZ = 0.5, colorTouched = false;
-const w = window as any; w.mirror = { ui, state: () => ({ orb, goal, auto, head, held, frames, fps, seen: seen?.id, hands: handStates.length, lamps }) };
+const w = window as any; w.mirror = { ui, cam: () => structuredClone(orbit.now), state: () => ({ orb, goal, auto, head, held, frames, fps, seen: seen?.id, hands: handStates.length, lamps }) };
 let lamps: Lamp[] = [], frames = 0, fps = 0;
 /** Colour slider: candle orange -> white -> blue sky -> violet -> pink. */
 function hue(x: number): V3 { if (x < 0.55) return kelvin(1700 + (x / 0.55) ** 2 * 4800); const s: V3[] = [kelvin(6500), [0.45, 0.85, 2.4], [1.3, 0.25, 3.6], [2.9, 0.25, 1.1]]; const k = ((x - 0.55) / 0.45) * 3, i = Math.min(2, Math.floor(k)), f = k - i; return s[i].map((v, j) => v * (1 - f) + s[i + 1][j] * f) as V3; }
@@ -16,7 +16,8 @@ const act = { on(k: string, v?: any) {
   else if (k === 'change' && v === 'warm') colorTouched = true;
   else if (k === 'ball') { if (world) { const s = Math.random() * 0.1 - 0.05; world.spawn(v as BallKind, [head[0] + (Math.random() < 0.5 ? -1 : 1) * 0.24 + s, head[1] + 0.12, Math.min(-0.35, head[2] + 0.12)]); } else view.note('The room is still being measured'); }
   else if (k === 'clear') world?.clear(); else if (k === 'space') { ui.space = !ui.space; } else if (k === 'mute') { ui.muted = !ui.muted; sound?.setMuted(ui.muted); }
-  else if (k === 'reset') { Object.assign(ui, START); auto = true; colorTouched = false; world?.clear(); orbit.reset(); } else if (k === 'film') recordFilm(); else if (k === 'say') say(v);
+  else if (k === 'reset') { Object.assign(ui, START, { space: ui.space, muted: ui.muted }); auto = true; colorTouched = false; world?.clear(); orbit.reset(); } else if (k === 'film') recordFilm(); else if (k === 'say') say(v);
+  else if (k === 'angle') { orbit.auto = false; orbit.angle(v[0], v[1]); } else if (k === 'turn') orbit.auto = !orbit.auto;
   view.sync();
 } };
 const view = buildUI(document.getElementById('ui')!, ui, act);
