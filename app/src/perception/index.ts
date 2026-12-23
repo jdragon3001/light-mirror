@@ -71,6 +71,19 @@ export async function createPerception(device: GPUDevice): Promise<LivePerceptio
     device.queue.submit([e.finish()]); drop(key?.raw); key = { raw, m, fresh: true }; before = m.px ? { px: m.px } : { px: new Float64Array(0) }; if (m.px) { let x = 0; for (let i = 0; i < m.px.length; i += 2) x += m.px[i] / (m.px.length / 2); aim(x); }
     const now = performance.now(); for (const [k, v] of Object.entries(m.ms)) stat(k, v); stat('key upload', now - t0); if (keyT) stat('shapes/s', 1000 / Math.max(1, now - keyT)); keyT = now;
   }
+  // The eyes ride on the same flow. It is read back small and arrives a picture or two later; far fresher than the shape itself.
+  const slips: { b: GPUBuffer; free: boolean }[] = []; let eyes: { key: Key; at: number; uv: [number, number][] } | null = null;
+  function readFlow(e: GPUCommandEncoder, t: GPUTexture, k: Key, at: number) {
+    const irises = k.m.px && k.m.px.length >= 956 ? [468, 473].map(i => [k.m.px![i * 2], k.m.px![i * 2 + 1]] as [number, number]) : null, row = Math.ceil((t.width * 8) / 256) * 256, bytes = row * t.height; if (!irises) return null;
+    let s = slips.find(s => s.free); if (s && s.b.size !== bytes) { s.b.destroy(); slips.splice(slips.indexOf(s), 1); s = undefined; } if (!s) { if (slips.length > 3) return null; slips.push((s = { b: device.createBuffer({ size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), free: true })); } s.free = false; const w = t.width, h = t.height, mine = s;
+    e.copyTextureToBuffer({ texture: t }, { buffer: s.b, bytesPerRow: row }, [w, h]);
+    return () => mine.b.mapAsync(GPUMapMode.READ).then(() => { const f = new Float16Array(mine.b.getMappedRange()), flow = (u: number, v: number) => { const i = Math.min(h - 1, Math.max(0, (v * h) | 0)) * (row >> 1) + Math.min(w - 1, Math.max(0, (u * w) | 0)) * 4; return [f[i], f[i + 1]]; };
+      const uv = irises.map(([x, y]) => { let u = x, v = y; for (let i = 0; i < 6; i++) { const [a, b] = flow(u, v); u = x - a; v = y - b; } return [u, v] as [number, number]; }); mine.b.unmap(); mine.free = true; if (key && k.m.id <= key.m.id && at > (eyes?.at ?? 0)) eyes = { key: k, at, uv }; }, () => { mine.free = false; });
+  }
+  /** The face where it is now: the understood one, shifted to where the flow last saw the eyes. */
+  function faceNow(m: Report) { const p = m.pose; if (!p || !m.px || !eyes || eyes.at < m.t) return p ?? undefined; const F = 0.5 / Math.tan(FOV / 2), ax = W / H, d = [468, 473].map((q, i) => [eyes!.uv[i][0] - m.px![q * 2], eyes!.uv[i][1] - m.px![q * 2 + 1]]);
+    const gap = Math.hypot((d[0][0] - d[1][0]) * ax, d[0][1] - d[1][1]), span = Math.hypot((m.px[936] - m.px[946]) * ax, m.px[937] - m.px[947]); if (gap > 0.35 * span) return p; // the two eyes disagree: do not trust it
+    const irises = p.irises.map((q, i) => [q[0] - (d[i][0] * ax * q[2]) / F, q[1] + (d[i][1] * q[2]) / F, q[2]] as [number, number, number]); return { ...p, irises, origin: irises[0].map((v, i) => (v + irises[1][i]) / 2) as [number, number, number] }; }
   /** Puts the last shape onto the newest picture. */
   function show(raw: GPUTexture, t: number) {
     const k = key!, m = k.m, prev = sets[cur], s = sets[(cur = (cur + 1) % sets.length)]; device.queue.writeBuffer(V, 0, facts(m, null, !!last)); const e = device.createCommandEncoder(), run = go(e, V);
@@ -81,9 +94,9 @@ export async function createPerception(device: GPUDevice): Promise<LivePerceptio
     if (k.fresh) { // the empty room changes slowly: only with each new shape
       run('room', { a: s.color, b: s.alpha, c: T.roomA, o16: T.roomB }, T.roomB); [T.roomA, T.roomB] = [T.roomB, T.roomA]; run('seed', { a: T.roomA, o16: pyr[0].a }, pyr[0].a);
       for (let i = 1; i < pyr.length; i++) run('pull', { a: pyr[i - 1].a, o16: pyr[i].a }, pyr[i].a); let up = pyr[pyr.length - 1].a; for (let i = pyr.length - 2; i >= 0; i--) { const o = i ? pyr[i].b : T.roomColor; run('push', { a: pyr[i].a, b: up, o16: o }, o); up = o; } }
-    device.queue.submit([e.finish()]); k.fresh = false; drop(last?.raw); last = { raw: hold(raw) }; shows++;
+    const read = readFlow(e, levels[2].g, k, t); device.queue.submit([e.finish()]); read?.(); k.fresh = false; drop(last?.raw); last = { raw: hold(raw) }; shows++;
     const now = performance.now(); if (shownT) stat('fps', 1000 / Math.max(1, now - shownT)); shownT = now; stat('delay', now - t); stat('shape age', t - m.t);
-    out = { id: shows, time: t, width: W, height: H, fovY: FOV, inputs: { color: s.color, depth: s.depth, normal: s.normal, alpha: s.alpha, parts0: s.parts0, parts1: s.parts1, roomColor: T.roomColor, roomGeo: T.roomGeo }, face: m.pose ?? undefined, person: m.person, cpu: m.cpu }; me.label = ''; me.progress = 1;
+    out = { id: shows, time: t, width: W, height: H, fovY: FOV, inputs: { color: s.color, depth: s.depth, normal: s.normal, alpha: s.alpha, parts0: s.parts0, parts1: s.parts1, roomColor: T.roomColor, roomGeo: T.roomGeo }, face: faceNow(m), person: m.person, cpu: m.cpu }; me.label = ''; me.progress = 1;
   }
   (globalThis as any).perception = me; await ready; return me;
 }
