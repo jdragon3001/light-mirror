@@ -265,9 +265,9 @@ fn grad(p: vec2i, s: i32) -> vec2f { // Sobel at step s, in log units per pixel;
     alb *= mix(1.0, 0.55, hair); // hair in the picture is mostly shine, which the fibre model adds itself
     let own = clamp(skin + parts.w, 0.0, 1.0); if (own > 0.01 && textureLoad(fit, vec2i(12, 0), 0).a > 0.5) { var made = cleanSkin(uv, viewPos(F, uv, g.w), parts.w, white);
       // Under even light the photo's own soft shading (eye sockets, creases, under the chin) is no old shadow to remove but
-      // depth every lamp will share: keep half of it. Measured on light-stage faces (C12). Under one-sided light take it all out.
+      // depth every lamp will share: keep most of it. Measured on light-stage faces (C12). Under one-sided light take it all out.
       let w0 = vec3f(0.33); let one = length(vec3f(dot(textureLoad(fit, vec2i(1, 0), 0).rgb, w0), dot(textureLoad(fit, vec2i(2, 0), 0).rgb, w0), dot(textureLoad(fit, vec2i(3, 0), 0).rgb, w0))) / max(dot(textureLoad(fit, vec2i(0, 0), 0).rgb, w0), 1e-4);
-      made *= pow(clamp(1.1 * lum(b.rgb / white) / max(lum(made), 1e-3), 0.2, 1.15), 0.5 * (1.0 - smoothstep(0.2, 0.5, one)));
+      made *= pow(clamp(1.1 * lum(b.rgb / white) / max(lum(made), 1e-3), 0.2, 1.15), 0.8 * (1.0 - smoothstep(0.2, 0.5, one)));
       alb = mix(alb, made, own);
       // A smooth mirror patch is what makes skin look like wax. Pores and creases, dark in the picture, hold less shine, the ridges between them more; stubble covers it.
       var around = 0.0; for (var i = 0; i < 8; i++) { let t = 0.7854 * f32(i); let r = select(2.0, 4.5, i % 2 == 1); around += L(p + vec2i(round(r * vec2f(cos(t), sin(t))))) / 8.0; }
