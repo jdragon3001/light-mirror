@@ -16,35 +16,43 @@ const act = { on(k: string, v?: any) {
   else if (k === 'change' && v === 'warm') colorTouched = true;
   else if (k === 'ball') { if (world) { const s = Math.random() * 0.1 - 0.05; world.spawn(v as BallKind, [head[0] + (Math.random() < 0.5 ? -1 : 1) * 0.24 + s, head[1] + 0.12, Math.min(-0.35, head[2] + 0.12)]); } else view.note('The room is still being measured'); }
   else if (k === 'clear') world?.clear(); else if (k === 'space') { ui.space = !ui.space; } else if (k === 'mute') { ui.muted = !ui.muted; sound?.setMuted(ui.muted); }
-  else if (k === 'reset') { Object.assign(ui, START, { space: ui.space, muted: ui.muted }); auto = true; colorTouched = false; world?.clear(); orbit.reset(); } else if (k === 'film') recordFilm(); else if (k === 'say') say(v);
+  else if (k === 'reset') { Object.assign(ui, START, { space: ui.space, muted: ui.muted }); auto = true; colorTouched = false; world?.clear(); orbit.reset(); } else if (k === 'film') recordFilm(); else if (k === 'stop') stopCamera('The camera is off.', 'Start the camera'); else if (k === 'say') say(v);
   else if (k === 'angle') { orbit.auto = false; orbit.angle(v[0], v[1]); } else if (k === 'turn') orbit.auto = !orbit.auto;
   view.sync();
 } };
 const view = buildUI(document.getElementById('ui')!, ui, act);
 
+let eyes!: Perception, halted = false, off = false; const video = document.createElement('video'), running = (on: boolean) => document.body.classList.toggle('cam', on);
+/** Turns the camera itself off, so its light goes out, and leaves the start screen. A reload stays off too, until the click. */
+function stopCamera(text: string, button: string) {
+  off = halted = true; eyes?.stop(); hands?.stop(); (w.camera as MediaStream | undefined)?.getTracks().forEach(t => t.stop()); video.srcObject = null; w.camera = undefined; running(false); sound?.setMuted(true); sessionStorage.setItem('off', JSON.stringify([text, button])); startScreen();
+}
+function startScreen() { document.body.classList.add('off'); const [text, button] = JSON.parse(sessionStorage.getItem('off')!); view.gate(text, -1, [[button, () => { sessionStorage.removeItem('off'); location.reload(); }]]); }
+
 async function boot() {
+  if (!q.has('gbuf') && sessionStorage.getItem('off')) return startScreen();
   view.gate('Warming up', 0.05);
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) return view.gate('This needs a browser with WebGPU. Open it in Chrome.', -1);
   const L = adapter.limits, feats = ['float32-filterable', 'timestamp-query', 'shader-f16'].filter(f => adapter.features.has(f)) as GPUFeatureName[];
   const device = await adapter.requestDevice({ requiredFeatures: feats, requiredLimits: { maxStorageTexturesPerShaderStage: Math.min(8, L.maxStorageTexturesPerShaderStage), maxSampledTexturesPerShaderStage: Math.min(24, L.maxSampledTexturesPerShaderStage), maxBufferSize: L.maxBufferSize, maxStorageBufferBindingSize: L.maxStorageBufferBindingSize, maxStorageBuffersPerShaderStage: Math.min(10, L.maxStorageBuffersPerShaderStage) } });
-  let gone = false; device.lost.then(i => { if (!gone && i.reason !== 'destroyed') { gone = true; view.gate('The graphics chip restarted. One moment.', 0.5); setTimeout(() => location.reload(), 1500); } }); device.onuncapturederror = e => console.error('GPU', e.error.message);
-  const screen = new Screen(device, canvas, SHADERS); let eyes: Perception, halted = false; const video = document.createElement('video'); video.muted = true; video.playsInline = true;
+  let gone = false; device.lost.then(i => { if (!gone && i.reason !== 'destroyed') { gone = true; if (off) return; if (q.has('gbuf')) view.gate('The graphics chip restarted. One moment.', 0.5); else stopCamera('The graphics chip restarted. Click to start again.', 'Start again'); setTimeout(() => location.reload(), 1500); } }); device.onuncapturederror = e => console.error('GPU', e.error.message);
+  const screen = new Screen(device, canvas, SHADERS); video.muted = true; video.playsInline = true;
   if (q.has('gbuf')) eyes = await (await import('./gbufSource.ts')).gbufSource(device, `/data/gbuf/${q.get('gbuf')}`);
   else {
     const P = await import('./perception/index.ts'); const loading = P.createPerception(device); let cam = false;
-    const tick = setInterval(async () => { const p = await Promise.race([loading, null]); if (!cam) return; if (!p) view.gate('Learning to see you', 0.3); }, 400);
-    try { const s = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 }, facingMode: 'user' }, audio: false }); video.srcObject = s; w.camera = s; await video.play(); cam = true; s.getVideoTracks()[0].onended = () => { halted = true; view.gate('The camera went away. Plug it back in or free it in the other app.', -1, [['Try again', () => location.reload()]]); }; }
-    catch (e: any) { clearInterval(tick); const why = e?.name === 'NotAllowedError' ? 'The mirror needs your camera. Allow it from the icon in the address bar. The picture never leaves this Mac.' : e?.name === 'NotReadableError' ? 'Another app is using the camera. Close it, then try again.' : 'No camera found. Plug one in, or look around with the sample.'; return view.gate(why, -1, [['Try again', () => location.reload()], ['Use the sample', () => (location.search = '?gbuf=sample')]]); }
-    eyes = await loading; clearInterval(tick); eyes.start(video); (eyes as any).onhalt = (again: () => void) => { halted = true; view.gate('The camera stopped. Click to start it again.', -1, [['Start the camera', () => { halted = false; view.gate('Starting the camera', 0.5); frames = 0; again(); }]]); };
-    import('./hands/index.ts').then(async m => { hands = await m.createHands(); hands.start(video, 0.73); }).catch(e => console.warn('hands', e));
+    const tick = setInterval(async () => { const p = await Promise.race([loading, null]); if (!cam || halted) return; if (!p) view.gate('Learning to see you', 0.3); }, 400);
+    try { const s = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 }, facingMode: 'user' }, audio: false }); video.srcObject = s; w.camera = s; running(true); s.getVideoTracks()[0].onended = () => { halted = true; running(false); view.gate('The camera went away. Plug it back in or free it in the other app.', -1, [['Try again', () => location.reload()]]); }; await video.play(); cam = true; }
+    catch (e: any) { clearInterval(tick); if (off) return; const why = e?.name === 'NotAllowedError' ? 'The mirror needs your camera. Allow it from the icon in the address bar. The picture never leaves this Mac.' : e?.name === 'NotReadableError' ? 'Another app is using the camera. Close it, then try again.' : 'No camera found. Plug one in, or look around with the sample.'; return view.gate(why, -1, [['Try again', () => location.reload()], ['Use the sample', () => (location.search = '?gbuf=sample')]]); }
+    eyes = await loading; clearInterval(tick); if (off) return eyes.stop(); eyes.start(video); (eyes as any).onhalt = (again: () => void) => { halted = true; running(false); view.gate('The camera stopped. Click to start it again.', -1, [['Start the camera', () => { halted = false; running(true); view.gate('Starting the camera', 0.5); frames = 0; again(); }]]); };
+    import('./hands/index.ts').then(async m => { hands = await m.createHands(); if (off) return hands.stop(); hands.start(video, 0.73); }).catch(e => console.warn('hands', e));
   }
   import('./physics/index.ts').then(async m => { world = await m.createWorld(); world.on('hit', e => sound?.hit(e)); world.on('break', e => sound?.break(e)); if (seen) world.setRoom(seen); }).catch(e => console.warn('physics', e));
   import('./sound/index.ts').then(m => { sound = m.createSound(); addEventListener('pointerdown', () => sound.resume(), { once: true }); }).catch(e => console.warn('sound', e));
 
   let engine: LightEngine | null = null, bodyId = -1, lastRoom = 0, last = performance.now(), shown = 0, busy = 0, slow = 0; const times: number[] = [];
   const frame = (now: number) => {
-    requestAnimationFrame(frame); const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (off) return; requestAnimationFrame(frame); const dt = Math.min(0.05, (now - last) / 1000); last = now;
     const s = eyes.latest(); if (!s) { if (!halted) view.gate(eyes.label || 'Learning to see you', 0.1 + 0.85 * eyes.progress); return; }
     if (busy > 2) return; // let the graphics chip catch up rather than queue delay
     seen = s; if (!engine || engine.w !== s.width || engine.h !== s.height) engine = new LightEngine(device, SHADERS, s.width, s.height, { ...LIVE });
@@ -102,4 +110,4 @@ async function recordFilm() {
   const timer = setInterval(() => { const t = (performance.now() - t0) / 1000; track.push({ t, lamps: structuredClone(lamps), room: ui.room, props: structuredClone(drawn) }); view.note(`Recording, ${Math.max(0, 10 - t).toFixed(0)}`, 400); if (t >= 10) { clearInterval(timer); rec.stop(); } }, 1000 / 30);
   rec.onstop = async () => { recording = false; view.note('Rendering the film. This takes a few minutes; carry on playing.', 6000); const f = new FormData(); f.set('clip', new Blob(parts)); f.set('track', JSON.stringify(track)); try { const r = await (await fetch('/api/film', { method: 'POST', body: f })).json(); const poll = setInterval(async () => { const s = await (await fetch(`/api/film/${r.id}`)).json(); if (s.done || s.error) clearInterval(poll); if (s.done) view.note(`Film ready: ${s.path}`, 12000); if (s.error) view.note(s.error, 8000); }, 3000); } catch { view.note('The film could not start. Is the app opened with start.command?', 6000); } };
 }
-boot().catch(e => { console.error(e); view.gate('Something broke while starting. Reload to try again.', -1, [['Reload', () => location.reload()]]); });
+boot().catch(e => { console.error(e); if (off) return; halted = true; (w.camera as MediaStream | undefined)?.getTracks().forEach(t => t.stop()); running(false); view.gate('Something broke while starting. Reload to try again.', -1, [['Reload', () => location.reload()]]); });

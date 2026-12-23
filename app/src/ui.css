@@ -21,3 +21,5 @@ input[type=range] { appearance: none; height: 4px; border-radius: 4px; backgroun
 @media (prefers-reduced-motion: reduce) { * { animation: none !important } }
 
 #angles{position:fixed;right:16px;top:60px;display:none;gap:8px}body.space #angles{display:flex}body.idle #angles{opacity:0;pointer-events:none}
+/* Shown whenever the camera is on, also over the loading screen and when the other controls have faded. */
+#stop{position:fixed;top:16px;left:50%;translate:-50% 0;display:none;align-items:center;gap:8px;z-index:5}body.cam #stop{display:flex}#stop i{width:8px;height:8px;border-radius:50%;background:#3ddc68}@media(max-width:900px){#stop{top:60px}}body.off .fade,body.off #angles,body.off #keys{display:none!important}

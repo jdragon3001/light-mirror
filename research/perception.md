@@ -42,7 +42,7 @@ The delay leaves out the camera itself and the time to draw and display.
 
 Per shape, fair: reading the picture 13 to 21 ms, face 39 to 45 ms, parts 56 to 70 ms, person network 122 to 142 ms, all side by side; 233 to 268 ms in all, because two pictures queue for the network. Busy, the processor work grows about tenfold and the network hardly at all.
 
-Stability: the longest run so far is about two minutes. Once, on a very busy Mac, the camera feed itself died: its track still said "live" but its count of pictures stood still for over a minute while the page drew at 52. This was Chrome without a window, playing a recorded clip as the camera; whether a real camera ever does it is not known. The page now opens the camera again in that case, three times at most, and only while the person has it on. After a hidden page, lost permission or three failed tries it asks for a click. app/src/perception/camera.ts holds these rules; tools/check_controls.mjs checks them.
+Stability: the longest run so far is about two minutes. Once, on a very busy Mac, the camera feed itself died: its track still said "live" but its count of pictures stood still for over a minute while the page drew at 52. This was Chrome without a window, playing a recorded clip as the camera; whether a real camera ever does it is not known. A plain page with only a video on the same fake camera ran four minutes at load 112 to 159 without a stall, so the cause is still open. The page now opens the camera again in that case, three times at most, and only while the person has it on. After a hidden page, lost permission or three failed tries it asks for a click. app/src/perception/camera.ts holds these rules; tools/check_controls.mjs checks them. In the full page, a feed frozen on purpose was replaced and showing pictures again within 4 seconds.
 
 ## Still pictures and clips
 
@@ -51,8 +51,10 @@ Stability: the longest run so far is about two minutes. Once, on a very busy Mac
 
 ## Known limits
 
-- Not proven yet: the hand label in the live page (only in stills), the camera rules in a full run, the 15-minute run, clips with the new hand label.
-- Fast head movement is not tested; neither clip has any.
+- Hands: the network sees a full-height square, 56% of a wide picture. Hands held outside it are cut off along a straight line. A view that widens for hands was tried: the cut went away, but fast hands got torn red patches and the matte frayed along the bottom edge. It is NOT in the app.
+- The live hand label is right in stills only. With hands moving at up to 40 cm/s it trails the hand by a finger's width or more and can land on the forehead.
+- Clips with the new hand label have not been run again.
+- Fast head movement (up to 40 cm/s, a still swung sideways, tested with the wider view): outline and glasses held in ten pictures in a row, with red blotches on the shoulder in the first four.
 - With a shape about two seconds old, a collar edge was ragged in 3 of 10 frames of one run, and clean in the next run.
 - Clear glasses frames are often not labelled as glasses; headphones are sometimes labelled as glasses or cloth.
 - Hidden parts of the room are filled in smoothly and can keep a faint shape of the person.
