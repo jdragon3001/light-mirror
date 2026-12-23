@@ -154,7 +154,7 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
   // The orb itself, hidden by whatever stands in front of it. Alpha carries it separately for bloom.
   var orb = vec3f(0);
   for (var i = 0u; i < min(u32(F.nLights), 4u); i++) {
-    let l = F.lights[i]; if (l.on < 0.5 || l.on > 3.5 || l.pos.z > -0.05) { continue; }
+    let l = F.lights[i]; if (l.on < 0.5 || abs(l.on - 4.0) < 0.5 || l.pos.z > -0.05) { continue; }
     let ray = normalize(viewPos(F, uv, 1.0)); let tca = dot(l.pos, ray); var dd = sqrt(max(dot(l.pos, l.pos) - tca * tca, 0.0));
     let px = -l.pos.z / F.focal; // one pixel in metres at the orb
     var glass = -1.0; // brightness of a shaped lamp's own surface, against its middle
@@ -163,6 +163,8 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
         let h = clamp((q.y + 1.0) / 3.4, 0.0, 1.0); let lean = 0.35 * h * h * sin(F.frame * 0.21) * sin(F.frame * 0.083 + 1.0);
         let wide = 0.78 * pow(clamp(h * 4.0, 0.0, 1.0), 0.6) * pow(clamp(1.0 - h, 0.0, 1.0), 0.75) + 0.02; t = abs(q.x - lean) / wide + 3.0 * max(-1.0 - q.y, 0.0) + 3.0 * max(q.y - 2.4, 0.0);
         glass = 1.6 * exp(-5.0 * t * t) * mix(0.02, 1.0, smoothstep(0.05, 0.4, h));
+      } else if (l.on > 4.5) { // one length of a neon tube; the next lamp carries it on (5.5 cm apart, radius 1.7 cm)
+        t = abs(q.x) / 0.42; glass = 1.15 * (0.5 + 0.5 * sqrt(max(1.0 - t * t, 0.0))) * step(abs(q.y), 1.618);
       } else { // a pear-shaped bulb, frosted: hot in the middle, dimmer to the rim and the neck
         let neck = mix(0.893, 0.45, smoothstep(0.3, 1.7, q.y)); t = select(abs(q.x) / neck, length(q.xy), q.y < 0.45);
         glass = (0.012 + 1.5 * exp(-3.4 * dot(q.xy, q.xy))) * step(q.y, 1.75); }

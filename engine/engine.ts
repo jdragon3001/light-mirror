@@ -2,7 +2,7 @@
 import { Gpu, type Sources } from './gpu.ts';
 import { Camera } from './camera.ts';
 
-export interface Lamp { pos: [number, number, number]; radius: number; rgb: [number, number, number]; on?: boolean; /** how it looks; the light it gives is a sphere's */ shape?: 'globe' | 'flame' | 'pear' | 'none' }
+export interface Lamp { pos: [number, number, number]; radius: number; rgb: [number, number, number]; on?: boolean; /** how it looks; the light it gives is a sphere's */ shape?: 'globe' | 'flame' | 'pear' | 'tube' | 'none' }
 export interface Settings {
   geoScale: number; rays: number; steps: number; atrous: number; roomDim: number; roomFill: number; bounce: number;
   detail: number; ambient: number; /* what a white sheet reads in the picture, linear; 0 = guess */ temporal: number; steady: number; /* share of the last frame's old-light and skin-tone fit that is kept, so a clip does not flicker with it */ bloom: number; sssSamples: number; debug: number;
@@ -84,7 +84,7 @@ export class LightEngine {
     const gw = t.visP.width, gh = t.visP.height, focal = (0.5 * this.h) / Math.tan(fovY / 2);
     const u = new Float32Array(this.uF.size / 4);
     u.set([this.w, this.h, gw, gh, focal, on.length, this.frame++ % 1024, s.roomDim, s.rays, s.steps, s.roomFill, s.bounce, s.detail, s.ambient, s.temporal, s.debug, s.bloom, 0, this.histValid ? s.steady : 0, 0]);
-    on.forEach((l, i) => u.set([...l.pos, l.radius, ...l.rgb, l.on === false ? 0 : l.shape === 'flame' ? 2 : l.shape === 'pear' ? 3 : l.shape === 'none' ? 4 : 1], 20 + i * 8));
+    on.forEach((l, i) => u.set([...l.pos, l.radius, ...l.rgb, l.on === false ? 0 : l.shape === 'flame' ? 2 : l.shape === 'pear' ? 3 : l.shape === 'none' ? 4 : l.shape === 'tube' ? 5 : 1], 20 + i * 8));
     if (face) { face.irises?.forEach((c, i) => c && u.set([...c, 1], 84 + i * 4)); u.set([...face.gaze, 0, ...face.origin, face.ipd, ...face.x, 0, ...face.y, 0], 92); }
     this.device.queue.writeBuffer(this.uF, 0, u);
 
