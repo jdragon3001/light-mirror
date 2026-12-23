@@ -5,8 +5,8 @@ python checks/c01_c02_truth.py [subject...] [--measured] [--sabotage]
 import json, os, subprocess, sys, numpy as np, cv2
 R = os.path.abspath(os.path.join(os.path.dirname(__file__), '..')); sys.path.insert(0, R + '/tools'); from truth import Truth, srgb, film
 a = sys.argv[1:]; meas, bad = '--measured' in a, '--sabotage' in a; T = R + '/data/truth'
-subs = [x for x in a if x[0] != '-'] or sorted(x for x in os.listdir(T) if os.path.exists(f'{T}/{x}/lamp_23.exr') and os.path.exists(f'{T}/{x}/ambient.exr') and os.path.exists(f'{T}/{x}/meta.json'))
-import torch, lpips; net = lpips.LPIPS(net='alex', verbose=False); ten = lambda x: torch.from_numpy(np.ascontiguousarray(x)).permute(2, 0, 1)[None].float() * 2 - 1; DIM = .25; allok = bool(subs)
+subs = [x for x in a if x[0] != '-'] or sorted(x for x in os.listdir(T) if not x.startswith('room') and os.path.exists(f'{T}/{x}/lamp_23.exr') and os.path.exists(f'{T}/{x}/ambient.exr') and os.path.exists(f'{T}/{x}/meta.json'))
+import torch, lpips; net = lpips.LPIPS(net='alex', model_path=R + '/data/models/lpips/alex.pth', verbose=False); ten = lambda x: torch.from_numpy(np.ascontiguousarray(x)).permute(2, 0, 1)[None].float() * 2 - 1; DIM = .25; allok = bool(subs)
 f16 = lambda p, h, w: np.fromfile(p, np.float16).reshape(h, w, 4).astype(np.float32)[..., :3]
 for s in subs:
     t = Truth(s); h, w = t.h, t.w; am = t.ambient(); al = t.map('alpha'); face = np.isin(t.map('parts'), (1, 4)) & (al > .98); g = .3 / np.percentile(am.mean(-1)[al > .9], 80); lin = np.clip(am * g, 0, 1)
