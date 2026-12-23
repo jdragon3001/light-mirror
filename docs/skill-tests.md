@@ -14,4 +14,4 @@ Five pictures with one planted or known fault each: lamp on the wrong side of th
 
 ## Results
 - **light-critic, 2026-12-23:** did not pass its own bar (4 wins of 5). Skill side: 2 wins, 1 loss, 2 ties; it named the planted fault first in 5 of 5, the side without it in 3 of 5 clearly. The table of faults in the skill was extended just before the test and covers the planted ones, so even this is a kind result.
-- **relight:** not run yet.
+- **relight, 2026-12-23:** did not pass. Skill side won 2 of 5 (rim light, studio light), lost 3 (candle cut off by the frame, bulb drawn as a bare ball, TV look by a hair). The skill had pushed towards bare lamps; it now says that a visible lamp needs a body. Not tested again.
