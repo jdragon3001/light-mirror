@@ -1,2 +1,3 @@
-import { defineConfig } from 'vite';
-export default defineConfig({ server: { port: 5130, strictPort: true, fs: { allow: ['..'] }, headers: { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless' } }, preview: { port: 5130, strictPort: true }, build: { target: 'esnext' } });
+import { defineConfig, type Plugin } from 'vite'; import fs from 'node:fs'; import path from 'node:path';
+const data: Plugin = { name: 'data', configureServer(s) { s.middlewares.use('/data', (q, r, n) => { const root = path.resolve(import.meta.dirname, '../data'), f = path.join(root, decodeURIComponent(q.url!.split('?')[0])); if (f.startsWith(root) && fs.existsSync(f) && fs.statSync(f).isFile()) { r.setHeader('content-length', fs.statSync(f).size); fs.createReadStream(f).pipe(r); } else n(); }); } };
+export default defineConfig({ plugins: [data], server: { port: 5131, strictPort: true, fs: { allow: ['..'] }, headers: { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless' }, proxy: { '/api': 'http://localhost:5130' } }, build: { target: 'esnext', chunkSizeWarningLimit: 9999 } });

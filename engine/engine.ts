@@ -93,7 +93,7 @@ export class LightEngine {
     for (let i = 1; i < P.length; i++) g.run(enc, 'fill', 'pull', { F, smp, srcGeo: P[i - 1].geo, srcAlpha: P[i - 1].w, outGeo: P[i].geo, outW: P[i].w }, P[i].geo);
     let coarse = P[P.length - 1].geo;
     for (let i = P.length - 2; i >= 0; i--) { g.run(enc, 'fill', 'push', { F, smp, srcGeo: P[i].geo, srcAlpha: P[i].w, srcAux: coarse, outGeo: P[i].out, outW: P[i].ow }, P[i].geo); coarse = P[i].out; }
-    const geoP = P[0].out, geoR = t.geoR;
+    const geoP = (t.geoP = P[0].out), geoR = t.geoR;
     g.run(enc, 'copy', 'main', { smp, src: I.roomGeo, dst: geoR }, geoR);
     g.run(enc, 'thick', 'main', { F, smp, geo: geoP, alpha: I.alpha, outT: t.thick }, t.thick);
 

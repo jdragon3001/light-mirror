@@ -1,0 +1,33 @@
+// Draws the engine's picture to the window, or the found room in 3D.
+import type { Orbit } from './orbit.ts'; import type { Seen, V3 } from '../types.ts'; import { mul } from './orbit.ts';
+export class Screen {
+  private ctx: GPUCanvasContext; private fmt = navigator.gpu.getPreferredCanvasFormat(); private show: GPURenderPipeline; private space: GPURenderPipeline; private uS: GPUBuffer; private uP: GPUBuffer; private uR: GPUBuffer; private smp: GPUSampler; private depth?: GPUTexture; private lines: GPURenderPipeline; private uL: GPUBuffer; private vb: GPUBuffer;
+  scale: [number, number] = [1, 1];
+  constructor(private d: GPUDevice, private c: HTMLCanvasElement, src: Record<string, string>) {
+    this.ctx = c.getContext('webgpu')!; this.ctx.configure({ device: d, format: this.fmt, alphaMode: 'opaque' });
+    const m1 = d.createShaderModule({ code: src.show }), m2 = d.createShaderModule({ code: src.space }), ds = { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' } as const;
+    this.show = d.createRenderPipeline({ layout: 'auto', vertex: { module: m1, entryPoint: 'vs' }, fragment: { module: m1, entryPoint: 'fs', targets: [{ format: this.fmt }] } });
+    this.space = d.createRenderPipeline({ layout: 'auto', vertex: { module: m2, entryPoint: 'vs' }, fragment: { module: m2, entryPoint: 'fs', targets: [{ format: this.fmt }] }, primitive: { topology: 'triangle-strip' }, depthStencil: ds });
+    const m3 = d.createShaderModule({ code: `struct U{m:mat4x4f} @group(0)@binding(0) var<uniform> u:U; struct V{@builtin(position) p:vec4f,@location(0) c:vec4f} @vertex fn vs(@location(0) p:vec3f,@location(1) c:vec4f)->V{var o:V;o.p=u.m*vec4f(p,1);o.c=c;return o;} @fragment fn fs(v:V)->@location(0) vec4f{return vec4f(v.c.rgb*v.c.a,v.c.a);}` });
+    this.lines = d.createRenderPipeline({ layout: 'auto', vertex: { module: m3, entryPoint: 'vs', buffers: [{ arrayStride: 28, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x4' }] }] }, fragment: { module: m3, entryPoint: 'fs', targets: [{ format: this.fmt, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one' } } }] }, primitive: { topology: 'triangle-list' }, depthStencil: { ...ds, depthWriteEnabled: false } });
+    const u = (n: number) => d.createBuffer({ size: n, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); this.uS = u(16); this.uP = u(96); this.uR = u(96); this.uL = u(64); this.vb = d.createBuffer({ size: 28 * 24000, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); this.smp = d.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  }
+  private fit() { const k = Math.min(devicePixelRatio, 2), w = Math.max(1, Math.round(innerWidth * k)), h = Math.max(1, Math.round(innerHeight * k)); if (this.c.width !== w || this.c.height !== h) { this.c.width = w; this.c.height = h; } if (!this.depth || this.depth.width !== w || this.depth.height !== h) { this.depth?.destroy(); this.depth = this.d.createTexture({ size: [w, h], format: 'depth24plus', usage: GPUTextureUsage.RENDER_ATTACHMENT }); } return [w, h]; }
+  /** Window point (0..1) -> picture point (0..1), unmirrored. */
+  toPicture(x: number, y: number): [number, number] { return [1 - ((x - 0.5) * this.scale[0] + 0.5), (y - 0.5) * this.scale[1] + 0.5]; }
+  mirror(enc: GPUCommandEncoder, pic: GPUTexture, fade: number) {
+    const [w, h] = this.fit(); const a = w / h, b = pic.width / pic.height; this.scale = a > b ? [1, b / a] : [a / b, 1]; this.d.queue.writeBuffer(this.uS, 0, new Float32Array([...this.scale, 1, fade]));
+    const p = enc.beginRenderPass({ colorAttachments: [{ view: this.ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] }); p.setPipeline(this.show);
+    p.setBindGroup(0, this.d.createBindGroup({ layout: this.show.getBindGroupLayout(0), entries: [{ binding: 0, resource: this.smp }, { binding: 1, resource: pic.createView() }, { binding: 2, resource: { buffer: this.uS } }] })); p.draw(3); p.end();
+  }
+  room(enc: GPUCommandEncoder, orbit: Orbit, dt: number, seen: Seen, pic: GPUTexture, roomPic: GPUTexture, geoP: GPUTexture, geoR: GPUTexture, balls: { pos: V3; r: number; c: V3 }[], planes: V3[][]) {
+    const [w, h] = this.fit(); const flip = new Float32Array([-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]); const vp = mul(orbit.matrix(dt, w / h), flip); const focal = (0.5 * seen.height) / Math.tan(seen.fovY / 2); const gw = 480, gh = Math.round((gw * seen.height) / seen.width);
+    [this.uR, this.uP].forEach((b, i) => { const u = new Float32Array(24); u.set(vp); u.set([focal, seen.width, seen.height, gw, i, gh, 0.85, 1], 16); this.d.queue.writeBuffer(b, 0, u); });
+    const v: number[] = []; const eye = orbit.eye(); eye[0] *= -1; for (const b of balls) { const f = b.pos.map((x, i) => eye[i] - x), l = Math.hypot(...f) || 1, n = f.map(x => x / l), rx = [n[2], 0, -n[0]], rl = Math.hypot(...rx) || 1, r = rx.map(x => x / rl), up = [n[1] * r[2] - n[2] * r[1], n[2] * r[0] - n[0] * r[2], n[0] * r[1] - n[1] * r[0]]; for (let k = 0; k < 24; k++) { const q = (a: number) => b.pos.map((x, i) => x + (r[i] * Math.cos(a) + up[i] * Math.sin(a)) * b.r); v.push(...b.pos, ...b.c, 1, ...q((k / 24) * 6.2832), ...b.c, 1, ...q(((k + 1) / 24) * 6.2832), ...b.c, 1); } }
+    for (const poly of planes) for (let i = 1; i + 1 < poly.length; i++) for (const p of [poly[0], poly[i], poly[i + 1]]) v.push(...p, 1, 0.72, 0.4, 0.1);
+    const vd = new Float32Array(v.slice(0, 7 * 24000)); this.d.queue.writeBuffer(this.vb, 0, vd); this.d.queue.writeBuffer(this.uL, 0, vp);
+    const p = enc.beginRenderPass({ colorAttachments: [{ view: this.ctx.getCurrentTexture().createView(), clearValue: [0.018, 0.015, 0.013, 1], loadOp: 'clear', storeOp: 'store' }], depthStencilAttachment: { view: this.depth!.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' } });
+    p.setPipeline(this.space); for (const [u, geo, tex] of [[this.uR, geoR, roomPic], [this.uP, geoP, pic]] as const) { p.setBindGroup(0, this.d.createBindGroup({ layout: this.space.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: u } }, { binding: 1, resource: geo.createView() }, { binding: 2, resource: tex.createView() }, { binding: 3, resource: seen.inputs.alpha.createView() }] })); p.draw(4, gw * gh); }
+    if (vd.length) { p.setPipeline(this.lines); p.setBindGroup(0, this.d.createBindGroup({ layout: this.lines.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.uL } }] })); p.setVertexBuffer(0, this.vb); p.draw(vd.length / 7); } p.end();
+  }
+}
