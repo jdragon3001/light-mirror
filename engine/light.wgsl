@@ -75,6 +75,6 @@ fn gather(P: vec3f, n: vec3f) -> vec3f {
   var fill = vec3f(0); for (var i = 0u; i < min(u32(F.nLights), 4u); i++) { fill += F.lights[i].rgb * step(0.5, F.lights[i].on); }
   fill *= F.roomFill * vec3f(1.12, 0.98, 0.85); // measured in two rendered rooms (tools/truth_ratio.py)
   let np = normalize(gp.xyz); let nr = normalize(gr.xyz);
-  textureStore(outP, id.xy, vec4f(gather(viewPos(F, uv, gp.w), np) * F.bounce + 1.7 * fill * (0.75 + 0.25 * np.y), 1));
-  textureStore(outR, id.xy, vec4f(gather(viewPos(F, uv, gr.w), nr) * F.bounce + fill * (0.75 + 0.25 * nr.y), 1));
+  textureStore(outP, id.xy, vec4f(gather(viewPos(F, uv, gp.w), np) * F.bounce + 1.7 * fill * (0.56 + 0.44 * np.y), 1));
+  textureStore(outR, id.xy, vec4f(gather(viewPos(F, uv, gr.w), nr) * F.bounce + fill * (0.56 + 0.44 * nr.y), 1));
 }
