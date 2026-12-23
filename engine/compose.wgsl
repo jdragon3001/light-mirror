@@ -26,13 +26,13 @@
 @group(0) @binding(20) var specs: texture_2d<f32>;  // specs.wgsl: lens outlines
 @group(0) @binding(21) var fit: texture_2d<f32>;    // prep.wgsl: skin tone, white level
 
-/// Which lens this pixel looks through: x = how much (0..1), y = eye.
-fn lensAt(pl: LensPlane, uv: vec2f) -> vec2f {
-  if (!pl.on) { return vec2f(0); } let worn = textureLoad(specs, vec2i(16, 0), 0).x; if (worn < 0.05) { return vec2f(0); }
-  let V = viewPos(F, uv, 1.0); let X = V * (dot(pl.o, pl.n) / dot(V, pl.n)); let q = X - pl.o; if (abs(dot(q, pl.x)) > 0.08 || abs(dot(q, pl.y)) > 0.05) { return vec2f(0); }
+/// Which lens this pixel looks through: x = how much (0..1), y = eye, z = metres to its edge.
+fn lensAt(pl: LensPlane, uv: vec2f) -> vec3f {
+  if (!pl.on) { return vec3f(0); } let worn = textureLoad(specs, vec2i(16, 0), 0).x; if (worn < 0.05) { return vec3f(0); }
+  let V = viewPos(F, uv, 1.0); let X = V * (dot(pl.o, pl.n) / dot(V, pl.n)); let q = X - pl.o; if (abs(dot(q, pl.x)) > 0.08 || abs(dot(q, pl.y)) > 0.05) { return vec3f(0); }
   let e = select(0, 1, distance(X, F.iris[1].xyz) < distance(X, F.iris[0].xyz)); let c = X - F.iris[e].xyz - pl.n * EYE_TO_LENS; let p = vec2f(dot(c, pl.x), dot(c, pl.y));
   let a = fract(atan2(p.y, p.x) / (2.0 * PI)) * 16.0; let k = i32(a); let R = mix(textureLoad(specs, vec2i(k % 16, e), 0).x, textureLoad(specs, vec2i((k + 1) % 16, e), 0).x, fract(a));
-  return vec2f(worn * smoothstep(0.0008, -0.0008, length(p) - R + 0.0005), f32(e));
+  return vec3f(worn * smoothstep(0.0008, -0.0008, length(p) - R + 0.0005), f32(e), R - length(p));
 }
 /// The lamp mirrored in a lens: small and bright on the front face, a little larger and dimmer from the back face.
 fn lensGlint(pl: LensPlane, uv: vec2f, e: i32) -> vec3f {
@@ -50,7 +50,7 @@ fn strands(P: vec3f, T: vec3f, px: f32) -> f32 {
   let cell = max(0.0007, 1.5 * px); let p = vec2f(dot(q, X), dot(q, Y)) / cell; let t = normalize(vec2f(dot(T, X), dot(T, Y)) + vec2f(1e-5, 0)); var s = 0.0;
   let r = mat2x2f(0.8, 0.6, -0.6, 0.8); // two grids at an angle, or the grid itself shows
   for (var i = -4; i <= 4; i++) { let c = p + t * f32(i) * 1.2; s += 0.5 * (grainAt(c) + grainAt(r * c * 0.83 + 31.7)); }
-  return exp((s / 9.0 - 0.5) * 8.0) * 0.9;
+  return exp((s / 9.0 - 0.5) * 6.5) * 0.92;
 }
 struct Mat { p0: vec4f, p1: vec4f, thick: f32, thru: vec4f, strand: vec4f, edge: f32, bend: f32, inside: f32, chord: f32, lock: f32 }
 /// How much the normals disagree within this pixel's reach (0 = flat). On a thin frame, or where the nose ends in
@@ -68,7 +68,7 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
     s.oil = mix(0.35, fr.oil, exp(-dot(q, q) / 0.02)); }
   let sum = dot(m.p0, vec4f(1)) + dot(m.p1, vec4f(1)); let k = 1.0 / max(sum, 1.0);
   let p0 = m.p0 * k; let p1 = m.p1 * k; let other = max(1.0 - sum, 0.0);
-  let crown = P - (F.faceO.xyz + F.faceY.xyz * 0.11); let locks = (vec2f(grainAt(P.xy * 70.0 - F.faceO.xy * 70.0), grainAt(P.xy * 70.0 - F.faceO.xy * 70.0 + 17.3)) - 0.5) * 0.09;
+  let crown = P - (F.faceO.xyz + F.faceY.xyz * 0.11); let locks = (vec2f(grainAt(P.xy * 70.0 - F.faceO.xy * 70.0), grainAt(P.xy * 70.0 - F.faceO.xy * 70.0 + 17.3)) - 0.5) * 0.035;
   let fall = 0.5 * normalize(select(vec3f(0, -1, 0), crown - s.view * dot(crown, s.view) + vec3f(locks.x, locks.y - 0.02, 0), F.faceO.w > 0.0)); // hair runs away from the crown, in locks that lean a little
   let skin = p0.x + p1.w; let hair = p0.y; let eye = p0.z;
   var a = vec3f(1e-5); var b = vec3f(1e-5); var spec = vec3f(0); var fringe = vec3f(0); var own = vec3f(0);
@@ -84,14 +84,14 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
     let here = min(m.thru[i], 1.2 * m.thick); let path = max(m.thru[i] - here + here * m.chord / max(m.thick, 1e-4), 0.0005);
     if (hair > 0.02) {
       var hs = s; hs.thickness = path; let seen = smoothstep(0.15, 0.6, m.strand.z); let way = select(s.strandDir, -s.strandDir, dot(s.strandDir, fall) < 0.0); hs.strandDir = mix(fall, way, seen);
-      let h = shade_hair(hs, l); let open = max(v, exp(-path / 0.012)); // light also comes through the hair itself
+      let h = shade_hair(hs, l); let open = max(v, exp(-path / 0.012) * mix(0.25, 1.35, smoothstep(0.25, 0.75, grainAt(P.xy * 280.0 - F.faceO.xy * 280.0)))); // light also comes through the hair itself, more between locks than through them
       let g = m.lock * mix(strands(P, hs.strandDir, s.px), 1.0, 0.6 * seen); spec += h.specular * open * hair * g; own += h.diffuse * open * hair * mix(1.0, g, 0.5); }
     // Cloth fibres and the down on skin stand out from the outline and catch a lamp behind.
     let bare = p1.x * 0.0010 + (skin + p0.w) * 0.0003;
     if (bare > 1e-5 && m.inside < 0.003) {
-      let H = select(0.0003, 0.0010, p1.x > 0.5); let cover = clamp((H - m.inside) / s.px + 0.5, 0.0, 1.0) * min(H / s.px, 1.0); let w = normalize(d); let c = -dot(w, s.view);
+      let H = select(0.0003, 0.0010, p1.x > 0.5); let cover = clamp((H - m.inside) / (1.5 * s.px) + 0.5, 0.0, 1.0) * min(H / s.px, 1.0); let w = normalize(d); let c = -dot(w, s.view);
       let phase = 0.75 / (4.0 * PI * pow(1.25 - c, 1.5)); // g = 0.5
-      fringe += l.rgb / dot(d, d) * phase * 0.35 * cover * max(v, exp(-path / 0.006)) * min(p1.x + skin + p0.w, 1.0) * mix(vec3f(0.5), sqrt(alb), 0.6); }
+      fringe += l.rgb / dot(d, d) * phase * 0.22 * cover * max(v, exp(-path / 0.006)) * min(p1.x + skin + p0.w, 1.0) * mix(vec3f(0.5), sqrt(alb), 0.6); }
     if (eye > 0.02) {
       var e = EyePoint(P, n, 0.0); var best = 1.0;
       for (var j = 0; j < 2; j++) { let c = F.iris[j]; let dd = distance(c.xyz, P); if (c.w > 0.5 && dd < 0.03 && dd < best) { best = dd; e = eye_point(s, c.xyz, F.gaze.xyz); } }
@@ -122,7 +122,7 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
     let g = textureSampleLevel(geoP, smp, uv, 0); let P = viewPos(F, uv, g.w); let e = textureLoad(rim, id.xy, 0); let pxM = g.w / F.focal;
     // Wisps lie outside the map of parts: they are what the outline beside them is.
     let safe = 3.0 * F.full.y / 720.0; let q = uv - e.xy * e.w * max(safe - e.z / pxM, 0.0) / F.full;
-    let x = select(0.05, max(e.z, 0.0), e.w > 0.5); let th = textureSampleLevel(thick, smp, uv, 0).x; let chord = select(th, min(th, 0.6 * (sqrt(max(x - 0.0025, 0.0)) + 0.3 * sqrt(min(x + 1e-4, 0.0025)))), e.w > 0.5); // the outer 2.5 mm of hair is loose
+    let x = select(0.05, max(e.z, 0.0), e.w > 0.5); let th = textureSampleLevel(thick, smp, q, 0).x; let chord = select(th, min(th, 0.6 * (sqrt(max(x - 0.0025, 0.0)) + 0.45 * sqrt(min(x + 1e-4, 0.0025)))), e.w > 0.5); // the outer 2.5 mm of hair is loose
     let p0 = textureSampleLevel(parts0, smp, q, 0); var lock = 1.0; var skinC = ap.rgb;
     // What the lens mirrors of the old room is not the colour of the skin behind it, and must not light up with the lamp.
     let pl = lensPlane(F); let ls = lensAt(pl, uv); let peak = textureLoad(fit, vec2i(12, 0), 0);
@@ -133,8 +133,8 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
     if (p0.y > 0.02) { var mean = 0.0; let r = 3.0 * F.full.y / 720.0 / F.full; for (var i = 0; i < 6; i++) { let t = 1.0472 * f32(i); let y = textureSampleLevel(albP, smp, uv + r * vec2f(cos(t), sin(t)), 0); mean += mix(lum(ap.rgb), lum(y.rgb), y.a) / 6.0; }
       lock = pow(clamp((lum(ap.rgb) + 0.003) / (mean + 0.003), 0.35, 2.5), 1.5); } // locks that are bright in the picture catch the lamp, gaps stay dark
     c += a * lit(P, normalize(g.xyz), dn, skinC, textureSampleLevel(visP, smp, uv, 0), textureSampleLevel(irrP, smp, uv, 0).rgb,
-      textureSampleLevel(bncP, smp, uv, 0).rgb, Mat(p0, textureSampleLevel(parts1, smp, q, 0), th, textureSampleLevel(thru, smp, uv, 0), textureLoad(strand, id.xy, 0), 1.0 - a, bendAt(uv), x, chord, lock));
-    if (ls.x > 0.01) { c += lensGlint(pl, uv, i32(ls.y)) * ls.x; }
+      textureSampleLevel(bncP, smp, uv, 0).rgb, Mat(p0, textureSampleLevel(parts1, smp, q, 0), th, textureSampleLevel(thru, smp, q, 0), textureLoad(strand, id.xy, 0), 1.0 - a, bendAt(uv), x, chord, lock));
+    if (ls.x > 0.01) { c += lensGlint(pl, uv, i32(ls.y)) * ls.x * smoothstep(0.0, 0.004, ls.z); }
   }
   if (a < 0.997) {
     let g = textureSampleLevel(geoR, smp, uv, 0); let P = viewPos(F, uv, max(g.w, 0.05)); let n = normalize(g.xyz);

@@ -59,7 +59,7 @@ fn hueOf(c: vec3f) -> vec3f { return (c + 0.0008) / (lum(c) + 0.0008); }
     let sure = smoothstep(0.35, 0.8, differ);
     let top = max(near, mix(near, far, hairy)); let low = mix(min(lo, a0), min(deep, lo), hairy); // a wisp may show outside; a gap may open near the edge only
     let guess = clamp(smoothstep(0.1, 0.94, t), low * 0.98, top);
-    a = mix(a0, guess, sure * mix(0.7, 1.0, hairy));
+    a = mix(a0, guess, sure * mix(0.35, 1.0, hairy));
     // The outline: walk out (or in) to where the matte crosses one half.
     let sgn = select(-1.0, 1.0, a0 > 0.5); var last = a0; var at = 12.0;
     for (var k = 1; k <= 8; k++) { let s = 1.5 * f32(k); let v = A(uv + out * sgn * s * u); if ((v - 0.5) * sgn < 0.0) { at = s - 1.5 * (0.5 - v) / (last - v); break; } last = v; }
@@ -72,8 +72,8 @@ fn hueOf(c: vec3f) -> vec3f { return (c + 0.0008) / (lum(c) + 0.0008); }
   // Codec colour noise in dark hair and cloth: steps under about 8 of 255 are not real.
   let p0 = textureSampleLevel(parts0, smp, uv, 0); let p1 = textureSampleLevel(parts1, smp, uv, 0); let k = clamp(p0.y + p1.x, 0.0, 1.0);
   if (k > 0.01 && a > 0.01) {
-    let y = lum(c); let smooth_ = hueOf(textureSampleLevel(broad, smp, uv, 0).rgb) * y; let d = linToSrgb(c) - linToSrgb(smooth_); let d2 = dot(d, d);
-    c = mix(c, smooth_ + (c - smooth_) * d2 / (d2 + 0.045 * 0.045), k);
+    let y = lum(c); let smooth_ = hueOf(textureSampleLevel(broad, smp, uv, 0).rgb) * y; let d = linToSrgb(c) - linToSrgb(smooth_); let d2 = dot(d, d); let noise = mix(0.045, 0.08, p0.y); // hair is close to one colour
+    c = mix(c, smooth_ + (c - smooth_) * d2 / (d2 + noise * noise), k);
   }
   textureStore(outP, id.xy, vec4f(max(c, vec3f(0)), a)); textureStore(outA, id.xy, vec4f(a)); textureStore(outE, id.xy, e);
 }
