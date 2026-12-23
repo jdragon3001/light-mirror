@@ -34,3 +34,9 @@ Rule from the lead: a scan of a real person is never recoloured or reshaped. Oth
 
 ## Run
 `tools/blender/run.sh <subject> truth+ambient+room+lamps 48 50` (subject, passes, samples, size %). Add `clip:0-20` for head-motion frames. `raw/` keeps Blender's own multi-part files.
+
+## Head-motion clip: 11 of 60 frames
+`data/truth/emily_fair/clip/{ambient,lamp}_NNN.exr`, `depth, normal` (.f32), `parts` (.u8), frames 020-030, 640x360, 32 samples; lamp place per frame in `clip_lamps_20.json`. The still wall changes 0.1-0.2% per frame: that is the noise floor for a flicker check. Hair is denoised per frame and may shimmer more. Stopped for the final film's GPU place. To finish: `tools/blender/run.sh emily_fair clip:0-20 32 50`, then `clip:31-60` (about 20 s to 1 min a frame, plus the wait in line).
+
+## Not done
+Full size (1280x720), the rest of the clip, the bearded man with corrected skin (code ready, never rendered right; version 2 was pale and rejected), and `woman_glasses` and `old_man_grey` (written, never run). So no set has glasses, and there are three people, not the six asked for.

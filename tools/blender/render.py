@@ -64,19 +64,28 @@ for w in what:
     if not w.startswith('clip'): continue
     # gentle head motion: everything above the neck turns about the neck, blended out towards the shoulders; the lamp goes round slowly
     from mathutils import Matrix
-    a0, a1 = (int(x) for x in w[5:].split('-')) if ':' in w else (0, 60); pivot = np.array(C) + np.array([0, .03, -.13]); T = []
+    frames = [int(x) for x in w[5:].split(',')] if ',' in w else range(*((int(x) for x in w[5:].split('-')) if ':' in w else (0, 60))); a0 = frames[0]; pivot = np.array(C) + np.array([0, .03, -.13]); T = []
     for o in S['all']:
         if o.name.startswith(('garment', 'body_cloth')) or o.type not in ('MESH', 'CURVES'): continue
         d = o.data.vertices if o.type == 'MESH' else None; n = len(d) if d else len(o.data.points); a = np.empty(n * 3, np.float32); M = np.array(o.matrix_world, np.float32)
         d.foreach_get('co', a) if d else o.data.attributes['position'].data.foreach_get('vector', a); T.append((o, a.reshape(-1, 3) @ M[:3, :3].T + M[:3, 3], np.linalg.inv(M), M.copy()))
+        if o.name.startswith('eye_'): T[-1] = (o, None, None, M.copy()); continue  # rigid: turn the object, so the iris pattern turns with it
+        if o.type == 'MESH':  # pores and oil stay on the skin: patterns read the resting shape
+            at_ = o.data.attributes.new('rest', 'FLOAT_VECTOR', 'POINT'); at_.data.foreach_set('vector', a)
+            for m in o.data.materials:
+                for t_ in ([n_ for n_ in m.node_tree.nodes if n_.type == 'TEX_COORD'] if m else []):
+                    q_ = m.node_tree.nodes.new('ShaderNodeAttribute'); q_.attribute_name = 'rest'
+                    for lk in list(t_.outputs['Object'].links): m.node_tree.links.new(q_.outputs['Vector'], lk.to_socket)
     J = []
-    for f in range(a0, a1):
+    for f in frames:
         t = f / 60 * 2 * math.pi; yaw, nod, roll = math.radians(9) * math.sin(t), math.radians(4) * math.sin(2 * t + .6), math.radians(2.5) * math.sin(t + 1.1); shift = np.array([.012 * math.sin(t), 0, .003 * math.sin(2 * t)])
+        TR = Matrix.Translation(Vector(pivot + shift)) @ (Matrix.Rotation(yaw, 4, 'Z') @ Matrix.Rotation(nod, 4, 'X') @ Matrix.Rotation(roll, 4, 'Y')) @ Matrix.Translation(-Vector(pivot))
         for o, P0, Mi, M in T:
-            z = np.clip((P0[:, 2] - pivot[2] + .03) / .09, 0, 1); k = (z * z * (3 - 2 * z))[:, None]; k = 1.0 if o.name.startswith('eye') else k; q = P0 - pivot
+            if P0 is None: o.matrix_world = TR @ Matrix([list(map(float, r)) for r in M]); continue
+            z = np.clip((P0[:, 2] - pivot[2] + .03) / .09, 0, 1); k = (z * z * (3 - 2 * z))[:, None]; q = P0 - pivot
             R3 = np.array(Matrix.Rotation(yaw, 3, 'Z') @ Matrix.Rotation(nod, 3, 'X') @ Matrix.Rotation(roll, 3, 'Y')); X = P0 + k * (q @ R3.T + shift - q); X = (X @ Mi[:3, :3].T + Mi[:3, 3]).astype(np.float32).ravel()
             o.data.vertices.foreach_set('co', X) if o.type == 'MESH' else o.data.attributes['position'].data.foreach_set('vector', X); o.data.update_tag()
-        la = 2 * math.pi * f / 60; lp_ = Vector(C) + Vector((.36 * math.sin(la), -.36 * math.cos(la), .10 * math.sin(la * 2))); L.location = lp_; bpy.context.view_layer.update(); s.cycles.seed = f
+        la = 2 * math.pi * f / 60; lp_ = Vector(C) + Vector((.36 * math.sin(la), -.36 * math.cos(la), .10 * math.sin(la * 2))); L.location = lp_; bpy.context.view_layer.update(); s.cycles.seed = 0  # one seed: a still wall must not flicker
         J.append(dict(frame=f, pos=to_cam(lp_), radius=LAMP_R, rgb=[1, 1, 1])); json.dump(J, open(out + '/clip_lamps_%d.json' % a0, 'w'))
         lights(True, False); go('clip/ambient_%03d.exr' % f); lights(False, True); go('clip/lamp_%03d.exr' % f)
         lights(False, False); passes(True); mb = s.cycles.max_bounces; s.cycles.max_bounces = 0; f0 = s.cycles.filter_width; s.cycles.filter_width = .01; hid = S['fuzz'] + S['lenses'] + S['films']
