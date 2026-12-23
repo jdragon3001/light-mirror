@@ -201,10 +201,10 @@ fn spot(uv: vec2f, tone: vec3f) -> Spot {
   let h = textureSampleLevel(hueT, smp, uv, 0);
   // Pores and stubble stay out of the smooth part, or it would take their contrast with it. Beside an old shadow a step too big for a pore is its edge, and fades out without a threshold that could be seen.
   let e = 1.6 / F.full; var soft = c.a; for (var i = 0; i < 8; i++) { let t = 0.7854 * f32(i); soft += textureSampleLevel(base, smp, uv + e * vec2f(cos(t), sin(t)) * (1.0 + 0.4 * f32(i % 2)), 0).a; }
-  soft /= 9.0; let b = k.x * (soft + LIFT) + k.y - LIFT; let step1 = c.a - soft; let most = mix(0.5, 0.08, smoothstep(0.5, 0.9, k.x)); let wide1 = soft - b;
+  soft /= 9.0; let b = k.x * (soft + LIFT) + k.y - LIFT; let step1 = c.a - soft; let most = mix(0.5, 0.2, smoothstep(0.7, 0.97, k.x)); let wide1 = soft - b;
   // Where old shine was taken off or the picture is nearly white, what is left is compression, not pores: never make it stronger than it was, and let it go towards white.
   let seen = textureSampleLevel(color, smp, uv, 0).rgb; let kept = clamp((lum(c.rgb) + 0.004) / (lum(seen) + 0.004), 0.3, 1.0) * (1.0 - smoothstep(0.7, 0.95, max(seen.r, max(seen.g, seen.b))));
-  let fine = kept * (step1 / (1.0 + step1 * step1 / (most * most)) + wide1 - 0.6 * max(wide1, 0.0)); /* a bright patch wider than a pore is old shine */
+  let fine = kept * (step1 / (1.0 + pow(abs(step1) / most, 4.0)) + wide1 - 0.6 * max(wide1, 0.0)); /* a bright patch wider than a pore is old shine */
   var hue = h.rgb - h.a * log(tone); hue *= smoothstep(0.55, 0.97, kept) / (1.0 + dot(hue, hue) / 0.12);
   return Spot(fine, b, k.x, smoothstep(0.3, 0.8, g.z), hue);
 }

@@ -25,7 +25,8 @@ Files: engine/material.wgsl, thick.wgsl, sss.wgsl, prep.wgsl, oldlight.wgsl, `li
 
 ## Weak or unproven
 - Relief from the photo hardly matches the true bumps (correlation 0.08 for fine detail) and does not improve the lit result: error 11.1% with none, 11.2% at 0.05 and 0.15 (side lamp). Default is 0.05, a taste choice.
-- C10 (fine contrast kept, limit 3%) fails: loss 23.9% bald, 19.4% glasses, 4.9% redhair. Bald lost 18.0% before the shadow step. Feeding prep the uncleaned picture gives 21.5, 13.2 and 1.9%, so the grain cleaner is part of it; the rest is not explained. Cloth, which the shadow step does not touch, loses about as much as skin.
+- C10 (fine contrast kept, limit 3%) still fails on two of three faces: bald 16.0%, glasses 8.7% (measured just before the last limiter change), redhair passes with 1.9%. The lamp's lens glare is now put on both sides of the comparison, because exact renders without our engine "lose" 17-29% from glare alone (glare_truth.py). Even without glare an exact render "loses" 3-10%, so the limit may be stricter than the truth. Known real losses: the grain cleaner, and fine detail beside hard old shadow edges.
+- Blocky islands on lit skin came from the old-shine subtraction in prep.wgsl: its hard start followed the camera's 8-pixel colour blocks. patches.ts switches off one step at a time and shows it. Old shine that is part of the photo itself still shows faintly (locs, p16).
 - Blotches still seen at full room light are in the camera picture itself.
 - An area wrongly labelled hair or cloth keeps its old shadow (bald: temple, left strap).
 - One head with exact truth, one skin tone, perfect depth and normals. Three real faces judged by eye only: bald, glasses, redhair. No dark skin tested. Hair direction, hair edges, eyes and lips have no truth test.
