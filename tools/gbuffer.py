@@ -8,7 +8,7 @@ MediaPipe face mesh, hand mesh and selfie multiclass (parts).
 Inside this file: OpenCV axes (x right, y down, z forward). Written files: x right, y up, z to the viewer.
 """
 import sys, os, json, argparse, functools, time
-import numpy as np, cv2, scipy.sparse as sp, scipy.sparse.linalg as sla
+import numpy as np, cv2
 from scipy.optimize import least_squares
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); M = lambda p: os.path.join(ROOT, 'data', p)
 PRIOR_FOV = 0.73  # usual webcam, radians top to bottom at 16:9
@@ -119,19 +119,31 @@ def find_parts(rgb, alpha, face, cams):
     return P / np.maximum(P.sum(-1, keepdims=True), 1)
 
 # ---------------------------------------------------------------- depth that agrees with the normals
+def grid_solve(kx, ky, gx, gy, pin, goal, x, steps=700, tol=2e-7):
+    """Finds the map x whose steps between neighbours are gx, gy (trusted by kx, ky) and that stays near goal (trusted by pin).
+    Conjugate gradients on the Mac's GPU. kx, gx: H x (W-1); ky, gy: (H-1) x W; the rest H x W."""
+    import torch
+    kx, ky, gx, gy, pin, goal, x = (torch.from_numpy(np.ascontiguousarray(a, 'f4')).to('mps') for a in (kx, ky, gx, gy, pin, goal, x)); pad = torch.nn.functional.pad
+    def turn(ax, ay): return pad(ax, (1, 0)) - pad(ax, (0, 1)) + pad(ay, (0, 0, 1, 0)) - pad(ay, (0, 0, 0, 1))
+    def A(v): return turn(kx * (v[:, 1:] - v[:, :-1]), ky * (v[1:] - v[:-1])) + pin * v
+    d = pad(kx, (1, 0)) + pad(kx, (0, 1)) + pad(ky, (0, 0, 1, 0)) + pad(ky, (0, 0, 0, 1)) + pin; d = torch.where(d > 1e-9, 1 / d.clamp_min(1e-9), 0 * d)
+    r = turn(kx * gx, ky * gy) + pin * goal - A(x); z = d * r; p = z; rz = (r * z).sum(); first = None
+    for i in range(steps):
+        q = A(p); a = rz / (p * q).sum().clamp_min(1e-20); x = x + a * p; r = r - a * q; z = d * r; n = (r * z).sum(); p = z + n / rz.clamp_min(1e-20) * p; rz = n
+        if i % 50 == 0:
+            now = float(n); first = first or now
+            if now < tol * first or now < 1e-12: break
+    return x.cpu().numpy()
 def integrate(z0, n, w, f, pull):
     """Depth whose slopes are the normals', staying near z0 over long distances. Works in log depth, where a
     perspective surface obeys  d(log z)/du = -nx/(f n.r),  and leaves true steps (chin over neck) alone."""
-    H, W = z0.shape; x = (np.arange(W) + .5 - W / 2) / f; y = (np.arange(H) + .5 - H / 2) / f
-    nr = np.minimum(n[..., 0] * x[None] + n[..., 1] * y[:, None] + n[..., 2], -.12); gu, gv = -n[..., 0] / nr / f, -n[..., 1] / nr / f
-    L0 = np.log(z0); on = w > .5; idx = -np.ones((H, W), np.int64); idx[on] = np.arange(on.sum()); N = int(on.sum())
-    if N < 100: return z0
-    def link(a, b, g, d0, facing):
-        ok = (a >= 0) & (b >= 0); jump = abs(d0 - g)[ok]; k = 1 / (1 + (jump / .012) ** 4) * np.clip(facing[ok], .05, 1); return a[ok], b[ok], g[ok], k + 1e-5
-    parts = [link(idx[:, :-1], idx[:, 1:], (gu[:, :-1] + gu[:, 1:]) / 2, L0[:, 1:] - L0[:, :-1], -nr[:, 1:]), link(idx[:-1], idx[1:], (gv[:-1] + gv[1:]) / 2, L0[1:] - L0[:-1], -nr[1:])]
-    a, b, g, k = (np.concatenate(q) for q in zip(*parts)); m = len(a); r = np.arange(m); D = sp.csr_matrix((np.concatenate([-np.ones(m), np.ones(m)]), (np.concatenate([r, r]), np.concatenate([a, b]))), (m, N)); K = sp.diags(k)
-    A = (D.T @ K @ D + pull * sp.eye(N)).tocsr(); B = D.T @ (k * g) + pull * L0[on]
-    sol, _ = sla.cg(A, B, x0=L0[on], rtol=1e-7, maxiter=1500, M=sp.diags(1 / A.diagonal())); out = z0.copy(); out[on] = np.exp(sol); return out
+    H, W = z0.shape; x = (np.arange(W) + .5 - W / 2) / f; y = (np.arange(H) + .5 - H / 2) / f; on = w > .5
+    if on.sum() < 100: return z0
+    nr = np.minimum(n[..., 0] * x[None] + n[..., 1] * y[:, None] + n[..., 2], -.12); gu, gv = -n[..., 0] / nr / f, -n[..., 1] / nr / f; L0 = np.log(z0)
+    def trust(both, g, d0, facing): return np.where(both, np.clip(facing, .05, 1) / (1 + ((d0 - g) / .012) ** 4) + 1e-5, 0)
+    gx, gy = (gu[:, :-1] + gu[:, 1:]) / 2, (gv[:-1] + gv[1:]) / 2; dx, dy = L0[:, 1:] - L0[:, :-1], L0[1:] - L0[:-1]
+    c = grid_solve(trust(on[:, :-1] & on[:, 1:], gx, dx, -nr[:, 1:]), trust(on[:-1] & on[1:], gy, dy, -nr[1:]), gx - dx, gy - dy, on * pull, 0 * L0, 0 * L0)   # solve for the small correction: single precision is enough
+    return np.where(on, np.exp(L0 + c), z0).astype('f4')
 def spread(a, w, it=60):
     """Fill where w is 0 with a smooth continuation (1/depth of a plane stays a plane)."""
     a = a.astype('f4'); a = a[..., None] if a.ndim == 2 else a; pa, pw = [a * w[..., None]], [w.astype('f4')]
@@ -142,6 +154,27 @@ def spread(a, w, it=60):
         for _ in range(it): v = np.where(known, v, cv2.blur(v, (3, 3), borderType=cv2.BORDER_REPLICATE).reshape(v.shape))
         u = v
     return u.squeeze()
+
+def behind(zr, nr, hole, f):
+    """Room depth and normals with the person taken out. Beside the outline each surface goes on in its own plane
+    (a chair stays a chair); deep inside it melts into a smooth fill."""
+    H, W = zr.shape; free = (1 - hole).astype('f4'); iz = 1 / zr; far = spread(iz, free); fn = spread(nr, free); fn /= np.linalg.norm(fn, axis=-1, keepdims=True) + 1e-6
+    if not hole.any() or hole.all(): return zr, nr
+    dist, lab = cv2.distanceTransformWithLabels(hole, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL); ys, xs = np.nonzero(hole == 0); at = np.zeros(lab.max() + 1, np.int64); at[lab[ys, xs]] = ys * W + xs; src = at[lab]
+    sm = cv2.blur(np.concatenate([nr * free[..., None], (iz * free)[..., None]], -1), (7, 7)) / np.maximum(cv2.blur(free, (7, 7)), 1e-3)[..., None]; n = sm[..., :3].reshape(-1, 3)[src]; n /= np.linalg.norm(n, axis=-1, keepdims=True) + 1e-6
+    x = ((np.arange(W) + .5 - W / 2) / f)[None]; y = ((np.arange(H) + .5 - H / 2) / f)[:, None]; r = np.stack(np.broadcast_arrays(x, y, 1.), -1); go = (n * r).sum(-1) / np.minimum((n * r.reshape(-1, 3)[src]).sum(-1), -.05)
+    ext = sm[..., 3].reshape(-1)[src] * np.clip(go, .75, 1.33); k = np.exp(-dist / (W * .035)); soft = lambda a, q: a * k[..., None] * 1. + q * (1 - k[..., None])
+    iz2 = np.where(hole > 0, ext * k + far * (1 - k), iz); n2 = np.where(hole[..., None] > 0, soft(n, fn), nr); n2 /= np.linalg.norm(n2, axis=-1, keepdims=True) + 1e-6; z = 1 / np.maximum(iz2, 1e-3)
+    return z, n2
+def push_back(z, person, Zp):
+    """Never nearer than the person at the outline: a surface that would be moves back as a whole, with what it is joined to."""
+    if person.sum() < 200: return z
+    H, W = z.shape; q = 4; w, h = W // q, H // q; lo = lambda a: cv2.resize(a.astype('f4'), (w, h), interpolation=cv2.INTER_NEAREST); pin = lo(cv2.dilate(person.astype('u1'), np.ones((9, 9)))) > 0; edge = spread(lo(Zp * person), lo(person), 10)
+    lz = np.log(lo(z)); need = np.where(pin, np.maximum(np.log(edge + .03) - lz, 0), 0)
+    if need.max() > 0:
+        k = lambda d: np.exp(-(d / .03) ** 2) + 1e-5; push = grid_solve(k(lz[:, 1:] - lz[:, :-1]), k(lz[1:] - lz[:-1]), 0 * lz[:, 1:], 0 * lz[1:], np.where(pin, 10., 2e-4), need, need, 500)
+        z = z * np.exp(cv2.resize(np.maximum(push, 0), (W, H), interpolation=cv2.INTER_LINEAR))
+    return np.where(person, np.maximum(z, Zp + .03), z)
 
 # ---------------------------------------------------------------- one frame
 def understand(rgb, fov=None, face=None, lock=None, room=True):
@@ -159,7 +192,7 @@ def understand(rgb, fov=None, face=None, lock=None, room=True):
     A = np.zeros((H, W), 'f4'); N = np.zeros((H, W, 3), 'f4'); geo = []
     for i, cam in enumerate(cams):
         d, n, a = david(rgb, cam); w = cam.feather() if i else np.ones((H, W), 'f4'); al = np.clip(cam.back(a), 0, 1); nn = cam.back(n) @ cam.R.T.astype('f4'); nn /= np.linalg.norm(nn, axis=-1, keepdims=True) + 1e-6
-        A = A * (1 - w) + al * w; N = N * (1 - w[..., None]) + nn * w[..., None]; geo.append((cam.back(d), w, al, cam.zscale(W, H)))
+        A = A * (1 - w) + np.where(w < 1, np.maximum(al, A), al) * w; N = N * (1 - w[..., None]) + nn * w[..., None]; geo.append((cam.back(d), w, al, cam.zscale(W, H)))
     tick('david')
     N /= np.linalg.norm(N, axis=-1, keepdims=True) + 1e-6; A = np.clip((A - .02) / .96, 0, 1)
     return dict(rgb=rgb, face=face, zr=zr, nr=nr, f=f, fov=fov, A=A, N=N, geo=geo, cams=cams, note=note)
@@ -191,6 +224,18 @@ def person_depth(s):
         scale = float(np.exp(.6 * est[0] + .2 * est[1] + .2 * est[2])); s['note']['scale'] = [round(float(np.exp(e)), 3) for e in est]
     return Z, scale
 
+def room_layers(rgb, zr, nr, covered, f, gw, gh):
+    """The empty room: depth, normals, colour, with everything under `covered` made up from what lies round it."""
+    H, W = covered.shape; small = lambda a: a if gw == W else cv2.resize(a, (gw, gh), interpolation=cv2.INTER_AREA); c1 = covered.astype('u1'); zg, ng = small(zr), small(nr)
+    hole = cv2.dilate(cv2.resize(c1, (gw, gh), interpolation=cv2.INTER_NEAREST), np.ones((int(gw * .014) | 1,) * 2))
+    # loose hair above the head shows up as a spike hanging in the room: near the outline, anything thin and much nearer than round about is not room
+    if covered.any() and hole.mean() < .9:
+        q = 4; lo = cv2.resize(1 / zg, (gw // q, gh // q), interpolation=cv2.INTER_AREA); calm = cv2.morphologyEx(lo, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(gw * .05 / q) | 1,) * 2)); near = cv2.dilate(cv2.resize(hole, (gw // q, gh // q), interpolation=cv2.INTER_NEAREST), np.ones((int(gw * .08 / q) | 1,) * 2))
+        spike = cv2.dilate(((lo > calm * 1.06) & (near > 0)).astype('u1'), np.ones((5, 5))); hole = np.maximum(hole, cv2.resize(spike, (gw, gh), interpolation=cv2.INTER_NEAREST))
+    bz, bn = behind(zg, ng, hole, f); seen = rgb.astype('f4'); hc = cv2.dilate(c1, np.ones((int(W * .012) | 1,) * 2)); q = 4
+    lowc = cv2.resize(seen, (W // q, H // q), interpolation=cv2.INTER_AREA); lowm = cv2.resize(hc, (W // q, H // q), interpolation=cv2.INTER_NEAREST) > 0
+    fill = cv2.resize(spread(lowc, 1 - lowm.astype('f4')), (W, H), interpolation=cv2.INTER_CUBIC); k = cv2.GaussianBlur(cv2.dilate(hc, np.ones((5, 5))).astype('f4'), (0, 0), 2)[..., None]; return bz, bn, np.clip(seen * (1 - k) + fill * k, 0, 255).astype('u1')
+
 def assemble(s):
     H, W = s['A'].shape; f, A, N, face = s['f'], s['A'], s['N'], s['face']; t0 = time.time(); zr = s['zr']
     if 'Zp' in s: Z = s['Zp']
@@ -199,14 +244,10 @@ def assemble(s):
     gs = min(1., 1280 / W); gw, gh = round(W * gs), round(H * gs); small = lambda a: a if gs == 1 else cv2.resize(a, (gw, gh), interpolation=cv2.INTER_AREA)
     Zg, Ng, Ag, fg = small(Z), small(N), small(A), f * gs; Ng = Ng / (np.linalg.norm(Ng, axis=-1, keepdims=True) + 1e-6)
     Zg = integrate(Zg, Ng.astype('f8'), (Ag > .5).astype('f4'), fg, 2e-4); s['note']['integrate'] = round(time.time() - t0, 2)
-    # room: take the person out, continue planes behind
-    hole = cv2.dilate((Ag > .02).astype('u1') if 'always' not in s else cv2.resize(s['always'].astype('u1'), (gw, gh), interpolation=cv2.INTER_NEAREST), np.ones((int(gw * .025) | 1,) * 2)); free = (1 - hole).astype('f4'); zg, ng = small(zr), small(s['nr'])
-    bz = 1 / np.maximum(spread(1 / zg, free), 1e-3); bn = spread(ng, free); bn /= np.linalg.norm(bn, axis=-1, keepdims=True) + 1e-6
-    if (Ag > .8).sum() > 100: bz = np.where(hole > 0, np.maximum(bz, np.percentile(Zg[Ag > .8], 60) + .12), bz)
-    seen = s.get('room_rgb', s['rgb']).astype('f4'); hc = cv2.dilate((A > .02).astype('u1') if 'always' not in s else s['always'].astype('u1'), np.ones((int(W * .012) | 1,) * 2)); q = 4; lowc = cv2.resize(seen, (W // q, H // q), interpolation=cv2.INTER_AREA); lowm = cv2.resize(hc, (W // q, H // q), interpolation=cv2.INTER_NEAREST) > 0
-    fill = cv2.resize(spread(lowc, 1 - lowm.astype('f4')), (W, H), interpolation=cv2.INTER_CUBIC); k = cv2.GaussianBlur(cv2.dilate(hc, np.ones((5, 5))).astype('f4'), (0, 0), 2)[..., None]; bc = np.clip(seen * (1 - k) + fill * k, 0, 255).astype('u1')
-    on = Ag > .5; depth = np.where(on, Zg, zg); normal = np.where(on[..., None], Ng, ng)
-    parts = s['parts'] if 'parts' in s else find_parts(s['rgb'], A, face, s['cams'][-2:])
+    room = s.get('room') or room_layers(s['rgb'], zr, s['nr'], A > .02, fg, gw, gh); s['note']['room'] = round(time.time() - t0, 2)
+    bz, bn, bc = push_back(room[0], Ag > .5, Zg), room[1], room[2]
+    on = Ag > .5; depth = np.where(on, Zg, bz); normal = np.where(on[..., None], Ng, bn)
+    parts = s['parts'] if 'parts' in s else find_parts(s['rgb'], A, face, s['cams'])
     if gs < 1: parts = np.concatenate([cv2.resize(parts[..., :4], (gw, gh), interpolation=cv2.INTER_AREA), cv2.resize(parts[..., 4:], (gw, gh), interpolation=cv2.INTER_AREA)], -1)
     pose = None
     if face is not None:
