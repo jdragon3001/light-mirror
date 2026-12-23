@@ -37,17 +37,33 @@ fn past(uv: vec2f) -> vec2f { return vec2f(dot(L.mov.xy, uv - 0.5), dot(L.mov.zw
   for (var y = 0; y < 4; y++) { for (var x = 0; x < 4; x++) { v += textureSampleLevel(a, smp, uv + (vec2f(f32(x), f32(y)) - 1.5) * 0.25 * px, 0).rgb; } }
   textureStore(o16, id.xy, vec4f(v / 16.0, 1.0));
 }
-fn differ(p: vec2f, m: vec2f, px: vec2f) -> f32 { var e = 0.0; // 5 x 5 patch, capped so that a covered corner does not decide
-  for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) { let q = p + vec2f(f32(x), f32(y)) * px; let t = textureSampleLevel(a, smp, q, 0).rgb - textureSampleLevel(b, smp, q + m, 0).rgb; e += min(dot(t, t), 0.03); } } return e; }
-// a = newest at this size, b = key at this size, c = flow so far (coarser, or the last frame's); S.x = search radius, S.y = 1 when c holds something
+// The same from the camera picture, as logarithms: what the search below compares.
+@compute @workgroup_size(8, 8) fn first(@builtin(global_invocation_id) id: vec3u) {
+  let sz = textureDimensions(o16); if (any(id.xy >= sz)) { return; } let px = 1.0 / vec2f(sz); let uv = (vec2f(id.xy) + 0.5) * px; var v = vec3f(0);
+  for (var y = 0; y < 4; y++) { for (var x = 0; x < 4; x++) { v += textureSampleLevel(a, smp, uv + (vec2f(f32(x), f32(y)) - 1.5) * 0.25 * px, 0).rgb; } }
+  textureStore(o16, id.xy, vec4f(0.35 * log(v / 16.0 + 0.04), 1.0));
+}
+// A webcam sets its exposure anew while the last shape is still carried, and a face that is 30% darker must not be matched to the darker skin next to it. So first:
+// how much has each brightness changed since the key? a = newest, b = key, both at the smallest size -> 16 steps of brightness, each with the shift most of its spots agree on (what moved is left out).
+fn grey(c: vec3f) -> f32 { return clamp((dot(c, vec3f(0.3, 0.6, 0.1)) + 1.13) / 1.15, 0.0, 1.0); }
+@compute @workgroup_size(16) fn tone(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x > 15u) { return; } let sz = vec2i(textureDimensions(a)); let at = (f32(id.x) + 0.5) / 16.0; var s = vec3f(0);
+  for (var turn = 0; turn < 4; turn++) { let r = array<f32, 4>(0.3, 0.13, 0.06, 0.035)[turn]; var sum = vec4f(0);
+    for (var y = 0; y < sz.y; y++) { for (var x = y & 1; x < sz.x; x += 2) { let I = textureLoad(a, vec2i(x, y), 0).rgb; let g = (grey(I) - at) / 0.06; let t = I - textureLoad(b, vec2i(x, y), 0).rgb; let far = dot(t - s, t - s) / (r * r); sum += vec4f(t, 1) * exp(-0.5 * g * g) / ((1.0 + far) * (1.0 + far)); } }
+    s = sum.rgb / (sum.w + 0.5); }
+  textureStore(o16, vec2u(id.x, 0u), vec4f(s, 1));
+}
+fn differ(p: vec2f, m: vec2f, px: vec2f, s: vec3f) -> f32 { var e = 0.0; // 5 x 5 patch, capped so that a covered corner does not decide. s = the shift of this brightness
+  for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) { let q = p + vec2f(f32(x), f32(y)) * px; let t = textureSampleLevel(a, smp, q, 0).rgb - textureSampleLevel(b, smp, q + m, 0).rgb - s; e += min(dot(t, t), 0.03); } } return e; }
+// a = newest at this size, b = key at this size, c = flow so far (coarser, or the last frame's); S.x = search radius, S.y = 1 when c holds something, d = the shift of each brightness
 @compute @workgroup_size(8, 8) fn flow(@builtin(global_invocation_id) id: vec3u) {
   let sz = textureDimensions(o16); if (any(id.xy >= sz)) { return; } let px = 1.0 / vec2f(sz); let uv = (vec2f(id.xy) + 0.5) * px;
-  var m = vec2f(0); var best = differ(uv, m, px) - 0.0004;
-  if (S.y > 0.5) { let r = 1.5 / vec2f(textureDimensions(c)); for (var i = 0; i < 5; i++) { let o = vec2f(select(0.0, f32(1 - 2 * (i & 1)), i == 1 || i == 2), select(0.0, f32(1 - 2 * (i & 1)), i > 2)); let k = textureSampleLevel(c, smp, uv + o * r, 0).xy; let e = differ(uv, k, px); if (e < best) { best = e; m = k; } } }
+  let s = textureSampleLevel(d, smp, vec2f(grey(textureLoad(a, id.xy, 0).rgb), 0.5), 0).rgb; var m = vec2f(0); var best = differ(uv, m, px, s) - 0.0004;
+  if (S.y > 0.5) { let r = 1.5 / vec2f(textureDimensions(c)); for (var i = 0; i < 5; i++) { let o = vec2f(select(0.0, f32(1 - 2 * (i & 1)), i == 1 || i == 2), select(0.0, f32(1 - 2 * (i & 1)), i > 2)); let k = textureSampleLevel(c, smp, uv + o * r, 0).xy; let e = differ(uv, k, px, s); if (e < best) { best = e; m = k; } } }
   let R = i32(S.x); let m0 = m;
-  for (var y = -R; y <= R; y++) { for (var x = -R; x <= R; x++) { if (x == 0 && y == 0) { continue; } let k = m0 + vec2f(f32(x), f32(y)) * px; let e = differ(uv, k, px) + 0.0002 * f32(x * x + y * y); if (e < best) { best = e; m = k; } } }
+  for (var y = -R; y <= R; y++) { for (var x = -R; x <= R; x++) { if (x == 0 && y == 0) { continue; } let k = m0 + vec2f(f32(x), f32(y)) * px; let e = differ(uv, k, px, s) + 0.0006 * f32(x * x + y * y); if (e < best) { best = e; m = k; } } }
   // between the pixels: a parabola through the neighbours' errors
-  let l = differ(uv, m - vec2f(px.x, 0), px); let g = differ(uv, m + vec2f(px.x, 0), px); let u = differ(uv, m - vec2f(0, px.y), px); let h = differ(uv, m + vec2f(0, px.y), px); let e0 = differ(uv, m, px);
+  let l = differ(uv, m - vec2f(px.x, 0), px, s); let g = differ(uv, m + vec2f(px.x, 0), px, s); let u = differ(uv, m - vec2f(0, px.y), px, s); let h = differ(uv, m + vec2f(0, px.y), px, s); let e0 = differ(uv, m, px, s);
   m += 0.5 * px * clamp(vec2f((l - g) / max(l + g - 2.0 * e0, 1e-5), (u - h) / max(u + h - 2.0 * e0, 1e-5)), vec2f(-1), vec2f(1)) * smoothstep(0.0, 0.0015, min(l + g, u + h) - 2.0 * e0);
   textureStore(o16, id.xy, vec4f(m, best, 1.0));
 }
