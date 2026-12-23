@@ -75,7 +75,14 @@ fn wall(e: vec3f) -> f32 { return smoothstep(0.3, 0.6, hi(e)); } // dark things 
     let r = textureSampleLevel(tintR, smp, uv, 0).rgb; let p = textureSampleLevel(tintP, smp, uv, 0).rgb; let tint = select(select(0.5 * (r + p), r, lo(p) < 0.02), p, lo(r) < 0.02);
     // White beside the outline is the wall, not the person: given the person's colour it drew a pale lilac band round the hair.
     let wallToo = smoothstep(0.8, 0.93, lo(e)) * (1.0 - smoothstep(0.6, 0.97, a)) * smoothstep(0.0, 0.05, G.a);
-    g = mix(g, lost(e, tint, 0.0), smoothstep(0.02, 0.6, a) * (1.0 - wallToo)); }
+    var mine = lost(e, tint, 0.0);
+    // Near white one step of the picture is a big step of light, so pixel by pixel a burnt-out cheek came back as flat patches with hard rims. The lost light is worked out over what is about as bright, and small ripples are brought down with it.
+    let burnt = smoothstep(0.8, 0.92, hi(e));
+    if (burnt > 0.0) { let v = dot(e, LW); var s = vec4f(0); var l = vec3f(0);
+      for (var i = 0; i < 32; i++) { let t = 2.39996 * f32(i); let q = uv + 14.0 * sqrt((f32(i) + 0.5) / 32.0) * vec2f(cos(t), sin(t)) / 720.0 * vec2f(f32(sz.y) / f32(sz.x), 1.0);
+        let n = clamp(toRGB(textureSampleLevel(pic, smp, q, 0).xyz), vec3f(0), vec3f(1)); let d = (dot(n, LW) - v) / 0.12; let w = person(q) * max(1.0 - d * d, 0.0) + 1e-5; s += vec4f(log(lost(n, tint, 0.0)), 1) * w; l += log(max(decode(C, n), vec3f(1e-3))) * w; }
+      mine = mix(mine, exp(s.rgb / s.w + 0.7 * (l / s.w - log(L))), burnt); }
+    g = mix(g, mine, smoothstep(0.02, 0.6, a) * (1.0 - wallToo)); }
   textureStore(outG, id.xy, vec4f(g, 1)); textureStore(outL, id.xy, vec4f(capped(L * g), 1));
 }
 @compute @workgroup_size(8, 8) fn room(@builtin(global_invocation_id) id: vec3u) {
