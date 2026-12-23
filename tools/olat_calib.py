@@ -28,7 +28,17 @@ def solve(d):
         camera_azimuth=round(float(np.degrees(np.arctan2(back[0],-back[2]))%360),1),camera_elevation=round(float(np.degrees(np.arcsin(back[1]))),1),roll=round(float(np.degrees(np.arctan2(R[0,1],R[1,1]))),1))
     json.dump(m,open(d+'/meta.json','w'),indent=1); print(d,{k:v for k,v in m['calib'].items() if k!='R'},flush=True)
     want=[(-.9,0,.3),(-.5,0,.85),(0,0,1),(.5,0,.85),(.9,0,.3),(0,.8,.6),(0,-.6,.8)]; D=np.array([m['lights'][i]['dir'] for i in ids]); row=[to_srgb(np.clip(o['base'],0,1))]
+    h,wd=row[0].shape[:2]; cut=slice(max(0,wd//2-h*3//8),wd//2+h*3//8); row[0]=row[0][:,cut]
     for v in want:
-        k=int(np.argmax(D@(np.array(v)/np.linalg.norm(v)))); im=o['lights'][ids[k]]; im=to_srgb(np.clip(im/np.percentile(im,99.3),0,1)).copy(); h,wd=im.shape[:2]; s=wd*.11; p=(int(s*1.3),int(h-s*1.3)); cv2.circle(im,p,int(s),(.5,)*3,2); cv2.circle(im,(int(p[0]+D[k][0]*s),int(p[1]-D[k][1]*s)),int(s*.22),(1.,.9,0.) if D[k][2]>0 else (.3,.3,1.),-1); row.append(im)
-    cv2.imwrite(d+'/calib.jpg',(np.concatenate([cv2.resize(x,(240,round(240*x.shape[0]/x.shape[1]))) for x in row],1)*255)[...,::-1])
-for d in sys.argv[1:]: solve(d.rstrip('/'))
+        k=int(np.argmax(D@(np.array(v)/np.linalg.norm(v)))); im=o['lights'][ids[k]]; im=to_srgb(np.clip(im/np.percentile(im,99.3),0,1))[:,cut].copy(); h,wd=im.shape[:2]; s=wd*.11; p=(int(s*1.3),int(h-s*1.3)); cv2.circle(im,p,int(s),(.5,)*3,2); cv2.circle(im,(int(p[0]+D[k][0]*s),int(p[1]-D[k][1]*s)),int(s*.22),(1.,.9,0.) if D[k][2]>0 else (.3,.3,1.),-1); row.append(im)
+    cv2.imwrite(d+'/calib.jpg',(np.concatenate([cv2.resize(x,(240,round(240*x.shape[0]/x.shape[1]))) for x in row],1)*255).astype('u1')[...,::-1])
+def pool(ds):
+    """Same camera, many faces: the middle of their rotations is better than any one of them."""
+    Ms=[json.load(open(d+'/meta.json')) for d in ds]; Q=np.array([m['calib']['R'] for m in Ms]); w=np.ones(len(Q)); ang=lambda a,b:np.degrees(np.arccos(np.clip((np.trace(a.T@b)-1)/2,-1,1)))
+    for _ in range(20): U,_,V=np.linalg.svd((Q*w[:,None,None]).sum(0)); R=U@np.diag([1,1,np.linalg.det(U@V)])@V; e=np.array([ang(R,q) for q in Q]); w=1/(1+(e/4)**2)
+    for d,m,x in zip(ds,Ms,e):
+        for l in m['lights'].values(): l['dir']=[round(float(v),5) for v in R@np.array(l['stage'])]
+        m['calib'].update(R_pooled=R.round(5).tolist(),own_differs_deg=round(float(x),2)); json.dump(m,open(d+'/meta.json','w'),indent=1); print(d,'differs from the pooled camera by %.1f deg'%x)
+a=[x.rstrip('/') for x in sys.argv[1:]]
+if a[0]=='--pool': pool(a[1:])
+else: [solve(d) for d in a]

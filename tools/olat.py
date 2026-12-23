@@ -14,8 +14,11 @@ import numpy as np,cv2
 ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); D=lambda *p:os.path.join(ROOT,'data',*p)
 to_srgb=lambda x:np.where(x<=.0031308,x*12.92,1.055*np.maximum(x,1e-9)**(1/2.4)-.055)
 to_lin=lambda x:np.where(x<=.04045,x/12.92,((x+.055)/1.055)**2.4)
+def wide(a):
+    """Black bars left and right, to 16:9 like a webcam: gbuffer.py cuts off heads in tall pictures."""
+    k=max(0,(round(a.shape[0]*16/9)-a.shape[1]+1)//2); return np.pad(a,((0,0),(k,k),(0,0)))
 def load(d,ids=None):
-    m=json.load(open(os.path.join(d,'meta.json'))); r=lambda p:cv2.imread(p,-1)[...,::-1]
+    m=json.load(open(os.path.join(d,'meta.json'))); r=lambda p:wide(cv2.imread(p,-1)[...,::-1])
     return dict(base=to_lin(r(os.path.join(d,'base.png')).astype('f4')/255).astype('f4'),meta=m,
         lights={i:r(os.path.join(d,'lights',i+'.png')).astype('f4')/65535*m['light_scale'] for i in (ids or m['lights'])})
 def save(d,ims,weights,stage,extra,keep):
