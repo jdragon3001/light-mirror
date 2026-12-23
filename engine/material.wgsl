@@ -399,8 +399,8 @@ fn shade_cloth(s: Surface, l: Light) -> Shade {
   var o: Shade;
   o.diffuse = sphere_irradiance(s.pos, s.nDetail, l);
   let tint = mix(sqrt(max(s.albedo, vec3f(0.0))), vec3f(0.6), 0.25);
-  o.specular = fuzz(s.pos, s.nDetail, s.view, l, 0.06, 0.1, tint)
-             + sphere_ggx(s.pos, s.nDetail, s.view, l, 0.55, 0.03) * 0.35;
+  o.specular = fuzz(s.pos, s.nDetail, s.view, l, 0.025, 0.1, tint)
+             + sphere_ggx(s.pos, s.nDetail, s.view, l, 0.55, 0.03) * 0.2; // knit and cotton in the exact pictures shine far less than velvet
   return o;
 }
 

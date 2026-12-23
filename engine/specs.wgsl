@@ -14,7 +14,7 @@
     for (var r = 0.012; r < 0.036; r += 0.0012) { let v = textureSampleLevel(parts1, smp, projUV(F, c + d * r), 0).y * (1.0 - 0.8 * smoothstep(0.35, 0.65, top) * step(w, 0.0)); s += v * r; w += v; top = max(top, v); }
     found += min(w, 1.0) / 32.0; let plain = 1.0 / pow(pow(abs(cos(a)) / 0.026, 3.0) + pow(abs(sin(a)) / 0.019, 3.0), 1.0 / 3.0);
     R[e * 16 + k] = mix(plain, s / max(w, 1e-4), smoothstep(0.3, 1.0, w)); } } }
-  let keep = select(0.0, 0.8, F.temporal > 0.0); let was = textureLoad(old, vec2i(16, 0), 0); let worn = mix(smoothstep(0.03, 0.12, found), was.x, keep * step(0.5, was.w));
+  let keep = select(0.0, 0.8, F.temporal > 0.0); let was = textureLoad(old, vec2i(16, 0), 0); let worn = mix(smoothstep(0.55, 0.75, found) /* measured: faces with spectacles 0.92 to 1, bare faces up to 0.48 */, was.x, keep * step(0.5, was.w));
   for (var e = 0; e < 2; e++) { for (var k = 0; k < 16; k++) { let o = textureLoad(old, vec2i(k, e), 0); textureStore(outP, vec2i(k, e), vec4f(mix(R[e * 16 + k], o.x, keep * step(0.5, o.w)), 0, 0, 1)); } }
   textureStore(outP, vec2i(16, 0), vec4f(worn, 0, 0, 1));
 }

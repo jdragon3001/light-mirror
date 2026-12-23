@@ -152,7 +152,7 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
   // The orb itself, hidden by whatever stands in front of it. Alpha carries it separately for bloom.
   var orb = vec3f(0);
   for (var i = 0u; i < min(u32(F.nLights), 4u); i++) {
-    let l = F.lights[i]; if (l.on < 0.5 || l.pos.z > -0.05) { continue; }
+    let l = F.lights[i]; if (l.on < 0.5 || l.on > 3.5 || l.pos.z > -0.05) { continue; }
     let ray = normalize(viewPos(F, uv, 1.0)); let tca = dot(l.pos, ray); var dd = sqrt(max(dot(l.pos, l.pos) - tca * tca, 0.0));
     let px = -l.pos.z / F.focal; // one pixel in metres at the orb
     var glass = -1.0; // brightness of a shaped lamp's own surface, against its middle

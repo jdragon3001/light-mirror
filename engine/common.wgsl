@@ -15,7 +15,7 @@ struct Frame {
   ambient: f32,       // how strongly the existing room lights a white surface (linear), for albedo
   temporal: f32,      // 0 = no history
   debug: f32,
-  noise: vec4f,       // sigma floor, shot gain, spare, spare
+  noise: vec4f,       // x: share of light spread by the lens, z: share of the last frame's old-light fit that is kept, 0 on the first frame
   lights: array<LightU, 8>,
   iris: array<vec4f, 2>,  // xyz metres, w = 1 when known
   gaze: vec4f,

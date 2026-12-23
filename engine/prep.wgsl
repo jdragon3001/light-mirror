@@ -122,7 +122,10 @@ var<workgroup> gA: array<array<f32, 45>, 32>; var<workgroup> gb: array<array<vec
 var<workgroup> gx: array<vec3f, 9>; var<workgroup> gm: vec4f; // the fit so far; mean colour, weight
 @compute @workgroup_size(32) fn solve(@builtin(local_invocation_index) me: u32) {
   let sz = vec2i(textureDimensions(patC)); let cells = u32(sz.x * sz.y); var S = array<vec4f, 4>();
-  for (var c = me; c < cells; c += TH) { let q = vec2i(i32(c) % sz.x, i32(c) / sz.x); let p = textureLoad(patC, q, 0); S[0] += vec4f(p.rgb * p.a, p.a); S[1].x += pow(textureLoad(patN, q, 0).a, 6.0); }
+  // The white is read near the head: a bright window across the room says nothing about the light on the face.
+  let seenHead = F.faceO.w > 0.0; let toPatch = f32(sz.x) / F.full.x; let headAt = select(0.5 * vec2f(sz), projUV(F, F.faceO.xyz) * vec2f(sz), seenHead); let headR = select(1e3, max(0.25 * F.focal / max(-F.faceO.z, 0.2) * toPatch, 1.5), seenHead);
+  for (var c = me; c < cells; c += TH) { let q = vec2i(i32(c) % sz.x, i32(c) / sz.x); let p = textureLoad(patC, q, 0); S[0] += vec4f(p.rgb * p.a, p.a); let y = textureLoad(patN, q, 0).a; let far2 = dot(vec2f(q) - headAt, vec2f(q) - headAt) / (headR * headR); let room = 1.0 - textureSampleLevel(alpha, smp, (vec2f(q) + 0.5) / vec2f(sz), 0).x; let near = room * exp(-0.5 * far2) + 1e-5;
+    S[1].x += pow(y, 6.0); S[1].z += near; S[1].w += near * log(y + 0.004); S[1].y += y * y; }
   let ls = vec2i(textureDimensions(lev)); // colour and brightness of this person's well-lit skin
   for (var c = me; c < u32(ls.x * ls.y); c += TH) { let q = vec2i(i32(c) % ls.x, i32(c) / ls.x); S[2] += vec4f(textureLoad(levC, q, 0).rgb, textureLoad(lev, q, 0).y); }
   gs[me] = S; workgroupBarrier();
@@ -153,16 +156,21 @@ var<workgroup> gx: array<vec3f, 9>; var<workgroup> gm: vec4f; // the fit so far;
     workgroupBarrier();
   }
   if (me != 0u) { return; }
-  let x = gx; let mean = mean0; var tone = vec4f(0); var hot = 0.0; for (var k = 0u; k < TH; k++) { tone += gs[k][2]; hot += gs[k][1].x; }
+  let x = gx; let mean = mean0; var tone = vec4f(0); var hot = 0.0; var by = vec2f(0); var all2 = 0.0; for (var k = 0u; k < TH; k++) { tone += gs[k][2]; hot += gs[k][1].x; by += gs[k][1].zw; all2 += gs[k][1].y; }
   let peak = log(lum(tone.rgb) / max(tone.a, 1e-4) + 1e-9) / 4.0; let hue = tone.rgb / max(lum(tone.rgb), 1e-9);
   // White level: what a white sheet would read. Set by hand, or guessed from the brightest patches and held
   // to values that leave the skin a possible albedo.
   var white = F.ambient;
-  if (white <= 0.0) { white = pow(hot / f32(sz.x * sz.y), 1.0 / 6.0) / 0.6; if (W > 4.0) { white = clamp(white, m / 0.38, m / 0.06); } white = clamp(white, 0.02, 1.2); }
-  let known = textureLoad(fitOld, vec2i(10, 0), 0).a; let keep = select(0.0, 0.9, F.temporal > 0.0 && known > 0.5);
-  for (var k = 0; k < 13; k++) {
-    var v = vec3f(white); if (k == 11) { v = hue; } if (k == 12) { v = vec3f(peak); } if (k < 9) { v = x[k]; } else if (k == 9) { v = mean; }
-    textureStore(outP, vec2i(k, 0), vec4f(mix(v, textureLoad(fitOld, vec2i(k, 0), 0).rgb, keep), select(0.0, 1.0, select(W > 4.0 || k == 10, tone.a > 0.5, k > 10))));
+  if (white <= 0.0) { white = pow(hot / f32(sz.x * sz.y), 1.0 / 6.0) / 0.6;
+    // A bright window across the room says nothing about the light on the face: the walls beside the head do. Walls and furniture send back about a third.
+    var backlit = 0.0; if (seenHead) { let beside = clamp(3.2 * exp(by.y / by.x), 0.4 * white, white); backlit = smoothstep(0.8, 0.5, beside / white); white = beside; } if (W > 4.0) { white = clamp(white, m / 0.38, m / mix(0.06, 0.16, backlit)); /* a face against the light is in shade, not dark-skinned */ } white = clamp(white, 0.02, 1.2); }
+  // Walls stand further from the old light than the person, so by the person's white they read too dark and would
+  // take too little of the lamp. Rooms send back about half the light on average; lift them towards that.
+  let roomUp = clamp(0.6 * white / max(sqrt(all2 / f32(sz.x * sz.y)), 1e-4), 1.0, 2.1);
+  let known = textureLoad(fitOld, vec2i(10, 0), 0).a; let keep = select(0.0, F.noise.z, known > 0.5);
+  for (var k = 0; k < 14; k++) {
+    var v = vec3f(white); if (k == 13) { v = vec3f(roomUp); } if (k == 11) { v = hue; } if (k == 12) { v = vec3f(peak); } if (k < 9) { v = x[k]; } else if (k == 9) { v = mean; }
+    textureStore(outP, vec2i(k, 0), vec4f(mix(v, textureLoad(fitOld, vec2i(k, 0), 0).rgb, keep), select(0.0, 1.0, select(W > 4.0 || k == 10 || k == 13, tone.a > 0.5 || k == 13, k > 10))));
   }
 }
 
@@ -189,10 +197,17 @@ struct Spot { b: f32, edge: f32, known: f32, hue: vec3f }
 fn spot(uv: vec2f, tone: vec3f) -> Spot {
   let c = textureSampleLevel(base, smp, uv, 0); let g = textureSampleLevel(guide, smp, uv, 0); let k = g.xy / max(g.z, 1e-4);
   let h = textureSampleLevel(hueT, smp, uv, 0);
-  // Pores and stubble stay out of the smooth part, or it would take their contrast with it; at shadow edges it keeps them.
+  // Pores and stubble stay out of the smooth part, or it would take their contrast with it. Beside an old shadow only a step too big for a pore counts as its edge.
   let e = 1.6 / F.full; var soft = c.a; for (var i = 0; i < 8; i++) { let t = 0.7854 * f32(i); soft += textureSampleLevel(base, smp, uv + e * vec2f(cos(t), sin(t)) * (1.0 + 0.4 * f32(i % 2)), 0).a; }
-  let m = mix(soft / 9.0, c.a, smoothstep(0.6, 0.9, k.x));
+  soft /= 9.0; let m = mix(soft, c.a, smoothstep(0.6, 0.9, k.x) * smoothstep(0.15, 0.4, abs(c.a - soft)));
   return Spot(k.x * (m + LIFT) + k.y - LIFT, k.x, smoothstep(0.3, 0.8, g.z), clamp(h.rgb - h.a * log(tone), vec3f(-0.7), vec3f(0.7)));
+}
+/// Skin under soft light shows its own colour plus a white haze of reflected room, about 5% of white. On dark skin
+/// the haze is half of what the camera sees: left in, the lamp would turn it ashy. Measured with tools/truth_ratio.py.
+fn skinTone(tone: vec3f, peak: f32, white: f32) -> vec3f {
+  let seen = tone * clamp(exp(peak) / (1.12 * white), 0.05, 0.43);
+  let c = max(seen - 0.045, 0.35 * seen);
+  return max(c, c.r * vec3f(1.0, 0.52, 0.36)); // no human skin is redder than this; a badly lit face must not turn to clay
 }
 fn pigment(s: Spot, l: vec4f, peak: f32) -> vec3f { let e = s.b - l.x; let d = min(e + 0.06, 0.0) * 1.03; /* small steps are light, not pigment */ return s.known * clamp(d, -1.9, 0.0) * smoothstep(-3.2, -2.3, e) * smoothstep(-3.0, -2.2, l.y - peak) + s.hue; }
 fn cleanSkin(uv: vec2f, P: vec3f, lips: f32, white: f32) -> vec3f {
@@ -203,9 +218,8 @@ fn cleanSkin(uv: vec2f, P: vec3f, lips: f32, white: f32) -> vec3f {
     if (all(um > vec2f(0)) && all(um < vec2f(1))) { let lm = textureSampleLevel(lev, smp, um, 0);
       let t = smoothstep(0.15, 0.7, lm.y - l.y) * lm.z * smoothstep(0.7, 0.95, bodySkin(um)) * (1.0 - smoothstep(0.012, 0.03, abs(textureSampleLevel(geoP, smp, um, 0).w + M.z))); /* the mirror point must be in view, not behind the jaw or ear */ if (t > 0.0) { pig = mix(pig, pigment(spot(um, tone), lm, peak), t); } }
   }
-  let L0 = textureSampleLevel(base, smp, uv, 0).a; let noise = 0.0025 * exp(-L0) + 0.005; /* what the cleaner leaves behind */ let fine = s.known * min(exp(L0) / max(exp(L0) - 0.004, 1e-4), 1.6) * (L0 - s.b) / (1.0 + noise * noise / 0.0144);
-  let level = clamp(exp(peak) / (1.25 * white), 0.05, 0.38);
-  return tone * level * exp(mix(s.hue * mix(0.8, 1.0, zone) * clamp(1.0 - 1.5 * s.edge, 0.0, 1.0), pig, zone) + fine);
+  let L0 = textureSampleLevel(base, smp, uv, 0).a; let noise = 0.0025 * exp(-L0) + 0.003; /* what the cleaner leaves behind */ let fine = s.known * min(exp(L0) / max(exp(L0) - 0.004, 1e-4), 1.6) * (L0 - s.b) / (1.0 + noise * noise / 0.0144);
+  return skinTone(tone, peak, white) * exp(mix(s.hue * mix(0.8, 1.0, zone) * clamp(1.0 - 1.5 * s.edge, 0.0, 1.0), pig, zone) + fine);
 }
 /// An eye that the old light left in shadow takes the light level of the other eye.
 fn eyeLift(uv: vec2f, P: vec3f) -> f32 {
@@ -224,7 +238,7 @@ fn grad(p: vec2i, s: i32) -> vec2f { // Sobel at step s, in log units per pixel;
   let sz = textureDimensions(outP); if (any(id.xy >= sz)) { return; }
   let uv = (vec2f(id.xy) + 0.5) / vec2f(sz); let p = vec2i(id.xy); let a = clamp(textureSampleLevel(alpha, smp, uv, 0).x, 0.0, 1.0);
   let white = textureLoad(fit, vec2i(10, 0), 0).x;
-  textureStore(outR, id.xy, vec4f(cap(textureSampleLevel(bgColor, smp, uv, 0).rgb / white), 1));
+  textureStore(outR, id.xy, vec4f(cap(textureSampleLevel(bgColor, smp, uv, 0).rgb / white * max(textureLoad(fit, vec2i(13, 0), 0).x, 1.0)), 1));
   let g = textureSampleLevel(geoP, smp, uv, 0); let n = normalize(g.xyz + vec3f(0, 0, 1e-5));
   if (a < 0.003 || g.w < 0.05) { /* no shape measured here: leave it to the room, or every later step divides by zero */ textureStore(outP, id.xy, vec4f(0)); textureStore(outN, id.xy, vec4f(n, 0.5)); textureStore(outS, id.xy, vec4f(0)); return; }
   let b = textureLoad(base, p, 0); let parts = textureSampleLevel(parts0, smp, uv, 0); let hair = parts.y; let skin = skinAt(uv);
@@ -235,10 +249,11 @@ fn grad(p: vec2i, s: i32) -> vec2f { // Sobel at step s, in log units per pixel;
     if (parts.z > 0.02) { alb *= mix(1.0, eyeLift(uv, viewPos(F, uv, g.w)), parts.z); }
     // Spectacle frames: black plastic reads grey through the lens's haze. Dark goes to black, a silver arm stays.
     let fr = textureSampleLevel(parts1, smp, uv, 0).y; alb *= mix(1.0, smoothstep(0.0, 0.3, lum(alb)), fr);
+    alb *= mix(1.0, 0.55, hair); // hair in the picture is mostly shine, which the fibre model adds itself
     let own = clamp(skin + parts.w, 0.0, 1.0); if (own > 0.01 && textureLoad(fit, vec2i(12, 0), 0).a > 0.5) { alb = mix(alb, cleanSkin(uv, viewPos(F, uv, g.w), parts.w, white), own);
       // A smooth mirror patch is what makes skin look like wax. Pores and creases, dark in the picture, hold less shine, the ridges between them more; stubble covers it.
       var around = 0.0; for (var i = 0; i < 8; i++) { let t = 0.7854 * f32(i); let r = select(2.0, 4.5, i % 2 == 1); around += L(p + vec2i(round(r * vec2f(cos(t), sin(t))))) / 8.0; }
-      let tone = textureLoad(fit, vec2i(11, 0), 0).rgb * clamp(exp(textureLoad(fit, vec2i(12, 0), 0).x) / (1.25 * white), 0.05, 0.38);
+      let tone = skinTone(textureLoad(fit, vec2i(11, 0), 0).rgb, textureLoad(fit, vec2i(12, 0), 0).x, white);
       let stubble = smoothstep(0.98, 0.6, lum(alb) / max(lum(tone), 1e-3)) * (1.0 - parts.w);
       shine = mix(1.0, exp(clamp(4.0 * (b.a - around) / (1.0 + pow(0.0025 * exp(-b.a) / 0.03, 2.0)) /* in the dark it is compression blocks, not pores */, -0.9, 0.4)) * (1.0 - 0.7 * stubble), own); }
   }
@@ -248,7 +263,7 @@ fn grad(p: vec2i, s: i32) -> vec2f { // Sobel at step s, in log units per pixel;
   // pores and creases by size: slopes below what the sensor's noise can make are taken out,
   // and so are steep steps in tone: brows, lips and nostrils are paint or shadow, not bumps.
   let mm = 1000.0 * g.w / F.focal; let lm = exp(b.a);
-  let sigma = max(F.noise.x, 0.0012) + max(F.noise.y, 0.0035) * sqrt(lm); let grain = sigma / lm; // log units
+  let sigma = 0.0012 + 0.0035 * sqrt(lm); let grain = sigma / lm; // log units
   var h = vec2f(0); var s = 1;
   for (var o = 0; o < 3; o++) { let q = grad(p, s); let t = 1.6 * grain * 0.43 / f32(s * s); let e2 = dot(q, q); let paint = sqrt(e2) * f32(s) / 0.10; h += q * e2 / (e2 + t * t + 1e-9) / (1.0 + paint * paint) * array<f32, 3>(0.5, 0.3, 0.2)[o]; s *= 2; }
   let slope = clamp(h * F.detail * 4.0 / mm, vec2f(-0.7), vec2f(0.7)) * (1.0 - parts.z) * smoothstep(0.5, 0.95, a);
