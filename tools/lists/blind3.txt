@@ -1,0 +1,15 @@
+# one picture per person; lamp in view in about half, as in the real set
+p12 bulb 0.21,0.06,0.14 0.3 a1
+p16 candle -0.2,-0.12,0.18 0.25 a2
+p23 orb 0.55,0.25,0.3 0.35 a3
+hands orb -0.5,0.3,0.35 0.35 a4
+locs bulb -0.24,0.1,0.1 0.35 a5
+beard candle -0.17,-0.14,0.2 0.3 a6
+p15 orb -0.55,0.25,0.35 0.35 a7
+bald bulb 0.23,0.1,0.1 0.35 a8
+redhair orb 0.5,0.25,0.3 0.35 a9
+glasses orb 0.5,0.2,0.3 0.2 b1
+e84e/f0020 orb -0.5,0.3,0.3 0.35 b2
+p5 bulb -0.26,0.12,0.05 0.35 b3
+p19 orb 0.5,0.3,0.3 0.35 b4
+p24 candle 0.18,-0.12,0.2 0.3 b5
