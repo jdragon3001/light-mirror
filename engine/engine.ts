@@ -128,7 +128,8 @@ const prep = { F, smp, color: I.clean ?? I.color, bgColor: I.roomColor, alpha: I
       const parts = { parts0: I.parts0, parts1: I.parts1 };
       g.run(enc, 'prep', 'patches', { ...prep, ...parts, outP: t.patC, outN: t.patN }, t.patC);
       enc.copyTextureToTexture({ texture: t.fit }, { texture: t.fitOld }, [16, 1]);
-      g.run(enc, 'prep', 'solve', { F, smp, alpha: I.alpha, patC: t.patC, patN: t.patN, fitOld: t.fitOld, outP: t.fit }, { width: 1, height: 1 } as GPUTexture);
+      // Live: last frame's fit is still there and good enough to find old shine with; the full fit follows below.
+      if (!(s.temporal > 0 && this.histValid)) g.run(enc, 'prep', 'solve', { F, smp, alpha: I.alpha, patC: t.patC, patN: t.patN, fitOld: t.fitOld, outP: t.fit }, { width: 1, height: 1 } as GPUTexture);
       g.run(enc, 'prep', 'mainBase', { ...prep, ...parts, fit: t.fit, own: t.own, outP: t.base }, t.base);
       // Old shadows on skin: smooth part of brightness that follows edges, then skin level and the better-lit side.
       g.run(enc, 'prep', 'mom', { F, smp, alpha: I.alpha, ...parts, base: t.base, outW: t.wideA }, t.wideA);

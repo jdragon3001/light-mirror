@@ -1,0 +1,11 @@
+// Renders the same people with several versions of the engine's shaders in one go. tsx research/skin-harness/variants.ts <versions.json> <list like tools/lists/blind3.txt> <out>
+// versions.json: { "name": [["file", "old text", "new text"], ...], ... }   Pictures land in <out>/<version>/<name>.png
+import fs from 'node:fs'; import path from 'node:path'; import { device, loadG, sources, readback, writeImage, LightEngine, FILM } from '../../tools/host.ts'; import { LOOKS } from '../../app/src/lights.ts';
+const [vf, list, out] = process.argv.slice(2), V: Record<string, [string, string, string][]> = JSON.parse(fs.readFileSync(vf, 'utf8')), d = await device(), base = sources();
+const rows = fs.readFileSync(list, 'utf8').split('\n').map(l => l.trim()).filter(l => l && l[0] !== '#').map(l => l.split(/\s+/)); const made: Record<string, any> = {};
+for (const [v, subs] of Object.entries(V)) { made[v] = { ...base }; for (const [f, a, b] of subs) { if (made[v][f].split(a).length !== 2) throw new Error(`${v}: found ${made[v][f].split(a).length - 1} times in ${f}: ${a.slice(0, 60)}`); made[v][f] = made[v][f].replace(a, () => b); } fs.mkdirSync(path.join(out, v), { recursive: true }); }
+rows.sort((a, b) => a[0].localeCompare(b[0])); for (const [i, [who, lookId, at, room, name]] of rows.entries()) { const g = loadG(d, 'data/gbuf/' + who), o = g.meta.face?.origin ?? [0, 0, -0.65], head = [o[0], o[1], o[2] - 0.07], look = LOOKS.find(l => l.id === lookId)!;
+  for (const v of Object.keys(V)) { const e = new LightEngine(d, made[v], g.w, g.h, { ...FILM }); e.s.roomDim = +room; const lamps = look.make(at.split(',').map((x, k) => head[k] + +x) as any, i * 0.37, look.power, look.color ?? [1, 1, 1], head as any);
+    const c = d.createCommandEncoder(); e.render(c, g.inputs, lamps, g.fovY, g.meta.face, (look.body ? look.body(lamps, i * 0.37) : []) as any); d.queue.submit([c.finish()]); writeImage(path.join(out, v, `${name}.png`), g.w, g.h, await readback(d, e.output)); await d.queue.onSubmittedWorkDone(); for (const t of Object.values((e as any).t) as GPUTexture[]) t.destroy(); e.camera?.destroy(); }
+  for (const t of Object.values(g.inputs) as GPUTexture[]) t.destroy(); console.log(who, name); }
+d.destroy(); process.exit(0);
