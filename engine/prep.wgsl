@@ -268,7 +268,7 @@ fn grad(p: vec2i, s: i32) -> vec2f { // Sobel at step s, in log units per pixel;
       var around = 0.0; for (var i = 0; i < 8; i++) { let t = 0.7854 * f32(i); let r = select(2.0, 4.5, i % 2 == 1); around += L(p + vec2i(round(r * vec2f(cos(t), sin(t))))) / 8.0; }
       let tone = skinTone(textureLoad(fit, vec2i(11, 0), 0).rgb, textureLoad(fit, vec2i(12, 0), 0).x, white);
       let stubble = smoothstep(0.98, 0.6, lum(alb) / max(lum(tone), 1e-3)) * (1.0 - parts.w);
-      shine = mix(1.0, exp(clamp(4.0 * (b.a - around) / (1.0 + pow(0.0025 * exp(-b.a) / 0.03, 2.0)) /* in the dark it is compression blocks, not pores */, -0.9, 0.4)) * (1.0 - 0.7 * stubble), own); }
+      shine = mix(1.0, exp(clamp(1.2 * (b.a - around) / (1.0 + pow(0.0025 * exp(-b.a) / 0.03, 2.0)) /* in the dark it is compression blocks, not pores */, -0.9, 0.4)) * (1.0 - 0.7 * stubble), own); }
   }
   textureStore(outP, id.xy, vec4f(cap(alb), a));
 

@@ -111,7 +111,7 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
   spec *= mix(0.09 / (0.09 + 2.0 * m.bend), 1.0, clamp(eye + hair, 0.0, 1.0));
   // Skin that turns edge-on does so within a fraction of a pixel; the normal map draws it a pixel or two wide.
   spec *= mix(1.0, smoothstep(0.02, 0.3, dot(n, s.view)), min(skin + p0.w, 1.0));
-  let bareSkin = min(skin + p0.w, 1.0); let pore = select(0.0, poreAt(P, s.px), bareSkin > 0.02); spec *= mix(1.0, 2.0 * nd.w * exp(0.35 * pore), bareSkin);
+  let bareSkin = min(skin + p0.w, 1.0); let pore = select(0.0, poreAt(P, s.px), bareSkin > 0.02); spec *= mix(1.0, 2.0 * nd.w * exp(0.06 * pore), bareSkin);
   // Flesh glows into its own creases, red most: fine relief is softer in red than in blue.
   let relief = mix(vec3f(1), clamp(a / b, vec3f(0.3), vec3f(2.2)), mix(vec3f(1), vec3f(0.45, 0.7, 0.85), min(skin + p0.w, 1.0))) * (1.0 + 0.025 * pore * bareSkin);
   if (F.debug == 1.0) { return irr * relief; } if (F.debug == 2.0) { return spec + fringe; } if (F.debug == 4.0) { return irr; }

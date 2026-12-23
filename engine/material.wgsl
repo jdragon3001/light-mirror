@@ -220,7 +220,7 @@ fn shade_skin(s: Surface, l: Light) -> Shade {
   var o: Shade;
   let nv = sat(dot(s.n, s.view));
   o.diffuse = sphere_irradiance(s.pos, s.nDetail, l) * (1.0 - fresnel(0.028, nv) * 0.5);
-  o.specular = skin_specular(s, l, s.nDetail)
+  o.specular = skin_specular(s, l, normalize(mix(s.n, s.nDetail, 0.25)))
              + fuzz(s.pos, s.n, s.view, l, 0.012, 0.35, mix(vec3f(1.0), s.albedo / max(lum(s.albedo), 1e-3), 0.4));
   return o;
 }
@@ -229,8 +229,8 @@ fn shade_skin(s: Surface, l: Light) -> Shade {
 fn shade_lips(s: Surface, l: Light) -> Shade {
   var o: Shade;
   o.diffuse = sphere_irradiance(s.pos, s.nDetail, l);
-  let film = sphere_ggx(s.pos, s.nDetail, s.view, l, 0.09, 0.022) * (0.15 + 0.35 * s.oil);
-  o.specular = sphere_ggx(s.pos, s.nDetail, s.view, l, 0.25, 0.028) + film;
+  let nShine = normalize(mix(s.n, s.nDetail, 0.25)); /* a webcam blurs lip wrinkles and wet dots into one soft smear */ let film = sphere_ggx(s.pos, nShine, s.view, l, 0.17, 0.022) * (0.15 + 0.35 * s.oil);
+  o.specular = sphere_ggx(s.pos, nShine, s.view, l, 0.28, 0.028) + film;
   return o;
 }
 
@@ -390,7 +390,7 @@ fn shade_frame(s: Surface, l: Light) -> Shade {
 fn shade_teeth(s: Surface, l: Light) -> Shade {
   var o: Shade;
   o.diffuse = sphere_irradiance(s.pos, normalize(mix(s.nDetail, s.view, 0.25)), l) * 0.8;
-  o.specular = sphere_ggx(s.pos, s.nDetail, s.view, l, 0.06, 0.05) * 0.6;
+  o.specular = sphere_ggx(s.pos, normalize(mix(s.n, s.nDetail, 0.25)), s.view, l, 0.2, 0.05) * 0.6;
   return o;
 }
 
