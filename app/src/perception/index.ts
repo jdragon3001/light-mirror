@@ -1,5 +1,5 @@
 // Live perception: camera frames in, understood frames out. The heavy looking happens in worker.ts and in the small local
-// helper; here a frame's picture waits until its own understanding is back, so picture and geometry never drift apart.
+// helper, a few times a second. Every camera picture is shown at once: the last finished shape is moved onto it by optical flow.
 import { Gpu } from '../../../engine/gpu.ts'; import type { Inputs, Perception, Seen } from '../types.ts';
 import code from './live.wgsl?raw'; import type { Report, View } from './worker.ts'; import { EYES, INNER, OUTER, similarity } from './solve.ts';
 export const FOV = 0.73, PORT = 5132;
@@ -8,34 +8,41 @@ const LEVELS = 9;
 
 export async function createPerception(device: GPUDevice): Promise<LivePerception> {
   const g = new Gpu(device, { live: code }), smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' }), worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-  const U = g.uniform(144, 'live'), mk = (v: number[]) => { const b = g.uniform(16); device.queue.writeBuffer(b, 0, new Float32Array(v)); return b; }, S0 = mk([4, 0, 0, 0]), steps = [16, 8, 4, 2, 1, 1].map(s => mk([s, s >= 8 ? 0.02 : 0.004, 0, 0]));
-  let video: HTMLVideoElement | null = null, run = 0, W = 0, H = 0, sets: Set[] = [], cur = 0, flying = 0, id = 0, out: Seen | null = null, view: View = { x: 0, y: 0, w: 1, h: 1 }, net = { w: 512, h: 512 }, lastRoom = -1e9, rooms = 0, before: { px: Float64Array } | null = null, hands: { x: number; y: number }[][] = [], center = 0.5, moving = false, dropped = 0, shownT = 0;
-  const pending = new Map<number, GPUTexture>(), spare: GPUTexture[] = [], ms: Record<string, number> = {}; const stat = (k: string, v: number) => (ms[k] = k in ms ? ms[k] * 0.92 + v * 0.08 : v);
-  type Set = Inputs & { raw: GPUTexture; alpha: GPUTexture; geoT: GPUTexture };
-  let T: Record<string, GPUTexture> = {}, pyr: { a: GPUTexture; b: GPUTexture }[] = [], ink: OffscreenCanvasRenderingContext2D, ink2: OffscreenCanvasRenderingContext2D;
-  const me: LivePerception = { progress: 0.02, label: 'Learning to see you', failed: '', start, latest: () => out, stats: () => ({ ...ms, dropped }), setHands: h => (hands = h), stop() { run++; video = null; worker.terminate(); } };
+  const U = g.uniform(144, 'key'), V = g.uniform(144, 'shown'), mk = (v: number[]) => { const b = g.uniform(16); device.queue.writeBuffer(b, 0, new Float32Array(v)); return b; }, S0 = mk([4, 0, 0, 0]), SEEK = [mk([4, 1, 0, 0]), mk([4, 0, 0, 0]), mk([2, 1, 0, 0]), mk([1, 1, 0, 0])], steps = [16, 8, 4, 2, 1, 1].map(s => mk([s, s >= 8 ? 0.02 : 0.004, 0, 0]));
+  let video: HTMLVideoElement | null = null, run = 0, W = 0, H = 0, sets: Set[] = [], cur = 0, flying = 0, id = 0, out: Seen | null = null, view: View = { x: 0, y: 0, w: 1, h: 1 }, net = { w: 512, h: 512 }, before: { px: Float64Array } | null = null, key: Key | null = null, last: { raw: GPUTexture } | null = null, rooms = 0, moves = 0, shows = 0, restarts = 0, keyT = 0, hands: { x: number; y: number }[][] = [], center = 0.5, moving = false, dropped = 0, shownT = 0;
+  const pending = new Map<number, GPUTexture>(), spare: GPUTexture[] = [], held = new Map<GPUTexture, number>(), hold = (t: GPUTexture) => (held.set(t, (held.get(t) ?? 0) + 1), t), drop = (t?: GPUTexture | null) => { if (!t) return; const n = held.get(t)! - 1; if (n > 0) held.set(t, n); else { held.delete(t); t.width === W && t.height === H ? spare.push(t) : t.destroy(); } }, ms: Record<string, number> = {}; const stat = (k: string, v: number) => (ms[k] = k in ms ? ms[k] * 0.92 + v * 0.08 : v);
+  type Set = Inputs & { alpha: GPUTexture; geoT: GPUTexture };
+  /** The last understood picture. Its geometry, parts and matte live in T. */ interface Key { raw: GPUTexture; m: Report; fresh: boolean }
+  let T: Record<string, GPUTexture> = {}, pyr: { a: GPUTexture; b: GPUTexture }[] = [], levels: { key: GPUTexture; now: GPUTexture; f: GPUTexture; g: GPUTexture }[] = [], ink: OffscreenCanvasRenderingContext2D, ink2: OffscreenCanvasRenderingContext2D;
+  const me: LivePerception = { progress: 0.02, label: 'Learning to see you', failed: '', start, latest: () => out, stats: () => ({ ...ms, dropped, asked: id, shown: shows, 'in flight': flying, restarts }), setHands: h => (hands = h), stop() { run++; video = null; worker.terminate(); } };
   const ready = new Promise<void>((ok, no) => { worker.onerror = e => no(new Error(e.message || 'the seeing worker did not start'));
-    worker.onmessage = ({ data: m }) => { if (m.kind === 'load') { me.label = m.label; me.progress = m.progress * 0.9; } else if (m.kind === 'ready') { net = m.nets[0]; me.label = 'Looking for you'; me.progress = 0.95; ok(); } else if (m.kind === 'failed') { me.failed = m.error; no(new Error(m.error)); } else if (m.kind === 'seen') seen(m); else if (m.kind === 'room') room(m); else if (m.kind === 'lost') { flying--; dropped++; const t = pending.get(m.id); pending.delete(m.id); if (t) spare.push(t); } }; });
+    worker.onmessage = ({ data: m }) => { if (m.kind === 'load') { me.label = m.label; me.progress = m.progress * 0.9; } else if (m.kind === 'ready') { net = m.nets[0]; me.label = 'Looking for you'; me.progress = 0.95; ok(); } else if (m.kind === 'failed') { me.failed = m.error; no(new Error(m.error)); } else if (m.kind === 'seen') seen(m); else if (m.kind === 'room') room(m); else if (m.kind === 'lost') { flying--; dropped++; const t = pending.get(m.id); pending.delete(m.id); drop(t); } }; });
   worker.postMessage({ kind: 'boot', port: PORT, fovY: FOV });
 
-  function start(v: HTMLVideoElement) { video = v; const mine = ++run, go = (_: number, m: { captureTime?: number; mediaTime: number }) => { if (mine !== run || !video) return; video.requestVideoFrameCallback(go as any); grab(m.captureTime ?? performance.now()); }; v.requestVideoFrameCallback(go as any); }
+  function start(v: HTMLVideoElement) {
+    video = v; const mine = ++run; let turn = 0, heard = performance.now(); const listen = () => { const my = ++turn; const go = (_: number, m: { captureTime?: number }) => { if (mine !== run || my !== turn || !video) return; heard = performance.now(); v.requestVideoFrameCallback(go as any); grab(m.captureTime ?? heard); }; v.requestVideoFrameCallback(go as any); }; listen();
+    // Under heavy load the browser has been seen to stop calling back although the camera runs on: ask again.
+    const watch = setInterval(() => { if (mine !== run || !video) return clearInterval(watch); if (document.hidden) heard = performance.now(); if (performance.now() - heard < 1500) return; heard = performance.now(); console.warn(`camera pictures stopped: at ${v.currentTime.toFixed(1)} s, ready ${v.readyState}, paused ${v.paused}, ${v.getVideoPlaybackQuality().totalVideoFrames} frames; asking again`); restarts++; if (v.paused) v.play().catch(() => {}); listen(); }, 500);
+  }
   function size(w: number, h: number) {
-    for (const s of sets) for (const t of new Set(Object.values(s))) t.destroy(); for (const t of [...pending.values(), ...spare, ...Object.values(T), ...pyr.flatMap(p => [p.a, p.b])]) t.destroy(); pending.clear(); spare.length = 0; pyr = []; out = null; before = null; flying = 0; W = w; H = h;
+    for (const s of sets) for (const t of new Set(Object.values(s))) t.destroy(); for (const t of new Set([...held.keys(), ...spare, ...Object.values(T), ...pyr.flatMap(p => [p.a, p.b]), ...levels.flatMap(l => Object.values(l))])) t.destroy(); held.clear(); pending.clear(); spare.length = 0; levels = []; key = null; last = null; pyr = []; out = null; before = null; flying = 0; W = w; H = h;
     const gs = Math.min(1, 960 / W), gw = Math.round(W * gs), gh = Math.round(H * gs), rs = Math.min(1, 1280 / W), rw = Math.round(W * rs), rh = Math.round(H * rs);
-    T = { roomA: g.tex(rw, rh), roomB: g.tex(rw, rh), roomGeo: g.tex(320, Math.round((320 * h) / w)), net: g.tex(net.w, net.h), matte: device.createTexture({ size: [net.w, net.h], format: 'r16float', usage: 6 }), fit: g.tex(net.w / 2, net.h / 2), geoA: g.tex(gw, gh), geoB: g.tex(gw, gh), steady: g.tex(gw, gh) };
+    T = { roomA: g.tex(rw, rh), roomB: g.tex(rw, rh), roomGeo: g.tex(320, Math.round((320 * h) / w)), net: g.tex(net.w, net.h), matte: device.createTexture({ size: [net.w, net.h], format: 'r16float', usage: 6 }), fit: g.tex(net.w / 2, net.h / 2), geoA: g.tex(gw, gh), geoB: g.tex(gw, gh), steady: g.tex(gw, gh), geoK: g.tex(gw, gh), partsA: g.tex(gw, gh, 'rgba8unorm'), partsB: g.tex(gw, gh, 'rgba8unorm'), roomColor: g.tex(rw, rh), blank: g.tex(rw, rh), guess: g.tex(Math.round((144 * w) / h / 8), 18) }; for (const d of [8, 4, 2, 1]) { const t = () => g.tex(Math.round((144 * w) / h / d), 144 / d); levels.push({ key: t(), now: t(), f: t(), g: t() }); }
     for (let i = 0, a = rw, b = rh; i < LEVELS && Math.min(a, b) >= 2; i++, a = Math.ceil(a / 2), b = Math.ceil(b / 2)) pyr.push({ a: g.tex(a, b), b: g.tex(a, b) });
-    sets = [0, 1, 2].map(() => { const geoT = g.tex(gw, gh); return { raw: null as any, color: g.tex(W, H), depth: null as any, normal: geoT, geoT, alpha: g.tex(W, H, 'r32float'), parts0: g.tex(gw, gh, 'rgba8unorm'), parts1: g.tex(gw, gh, 'rgba8unorm'), roomColor: g.tex(rw, rh), roomGeo: T.roomGeo } as Set; }); for (const s of sets) s.depth = g.tex(gw, gh, 'r32float');
+    sets = [0, 1, 2].map(() => { const geoT = g.tex(gw, gh); return { color: g.tex(W, H), depth: null as any, normal: geoT, geoT, alpha: g.tex(W, H, 'r32float'), parts0: g.tex(gw, gh, 'rgba8unorm'), parts1: g.tex(gw, gh, 'rgba8unorm'), roomColor: T.roomColor, roomGeo: T.roomGeo } as Set; }); for (const s of sets) s.depth = g.tex(gw, gh, 'r32float');
     ink = new OffscreenCanvas(gw, gh).getContext('2d')!; ink2 = new OffscreenCanvas(gw >> 1, gh >> 1).getContext('2d')!; const cu = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT; T.ink = device.createTexture({ size: [gw, gh], format: 'rgba8unorm', usage: cu }); T.ink2 = device.createTexture({ size: [gw >> 1, gh >> 1], format: 'rgba8unorm', usage: cu });
     aim(0.5, true);
   }
   /** The square or wide view the shape network gets: full height where possible, following the person sideways. */
   function aim(x: number, now = false) { const a = W / H, na = net.w / net.h; if (na >= a) { const h = a / na; view = { x: 0, y: 0.5 - h / 2, w: 1, h }; return; } const w = na / a; if (now) center = x; else { if (Math.abs(x - center) > 0.06 * w) moving = true; if (Math.abs(x - center) < 0.01 * w) moving = false; if (moving) center += (x - center) * 0.15; } const c = Math.min(1 - w / 2, Math.max(w / 2, center)); view = { x: c - w / 2, y: 0, w, h: 1 }; }
 
-  async function grab(t: number) {
-    const v = video!; if (!v.videoWidth || flying >= 2) return; if (v.videoWidth !== W || v.videoHeight !== H) size(v.videoWidth, v.videoHeight); flying++; const mine = ++id, w0 = W;
-    const tex = spare.pop() ?? device.createTexture({ label: 'frame', size: [W, H], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
-    try { const f = new VideoFrame(v); device.queue.copyExternalImageToTexture({ source: f }, { texture: tex }, [W, H]); const bitmap = await createImageBitmap(f); f.close(); if (w0 !== W) { bitmap.close(); return; } pending.set(mine, tex);
-      const wantRoom = t - lastRoom > (rooms < 6 ? 700 : rooms < 20 ? 2500 : 8000); if (wantRoom) lastRoom = t; worker.postMessage({ kind: 'frame', id: mine, t, bitmap, view: { ...view }, wantRoom }, [bitmap]); } catch (e) { flying--; spare.push(tex); console.warn('camera frame', e); }
+  function grab(t: number) {
+    const v = video!; if (!v.videoWidth) return; if (v.videoWidth !== W || v.videoHeight !== H) size(v.videoWidth, v.videoHeight); const w0 = W;
+    const tex = hold(spare.pop() ?? device.createTexture({ label: 'frame', size: [W, H], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT }));
+    let f: VideoFrame | null = null; try { f = new VideoFrame(v); const open = f; device.queue.copyExternalImageToTexture({ source: f }, { texture: tex }, [W, H]);
+      if (key) show(tex, t);
+      if (flying < 2) { const mine = ++id; flying++; hold(tex); pending.set(mine, tex); createImageBitmap(f).then(bitmap => { if (w0 !== W) { bitmap.close(); return; } worker.postMessage({ kind: 'frame', id: mine, t, bitmap, view: { ...view } }, [bitmap]); }, () => { if (w0 !== W) return; flying--; pending.delete(mine); drop(tex); }).finally(() => open.close()); f = null; }
+    } catch (e) { console.warn('camera frame', e); } finally { f?.close(); if (w0 === W) drop(tex); }
   }
   function room(m: { w: number; h: number; geo: Float16Array }) { rooms++; if (T.roomGeo.width === m.w && T.roomGeo.height === m.h) device.queue.writeTexture({ texture: T.roomGeo }, m.geo as any, { bytesPerRow: m.w * 8 }, [m.w, m.h]); }
 
@@ -49,23 +56,34 @@ export async function createPerception(device: GPUDevice): Promise<LivePerceptio
     device.queue.copyExternalImageToTexture({ source: ink.canvas }, { texture: T.ink }, [w, h]); device.queue.copyExternalImageToTexture({ source: ink2.canvas }, { texture: T.ink2 }, [w >> 1, h >> 1]);
   }
   function put(t: GPUTexture, d: ArrayBufferView, per: number) { device.queue.writeTexture({ texture: t }, d as any, { bytesPerRow: t.width * per }, [t.width, t.height]); }
+  const go = (e: GPUCommandEncoder, u: GPUBuffer) => (entry: string, b: Record<string, any>, t: GPUTexture, S = S0) => g.run(e, 'live', entry, { L: u, smp, S, ...b }, t);
+  const facts = (m: Report, mv: { m: number[]; o: number[] } | null, history: boolean) => { const u = new Float32Array(36); u.set([W, H, T.geoK.width, T.geoK.height, m.view.x, m.view.y, m.view.w, m.view.h, m.rot[0], m.rot[1], m.rot[2], m.dist, m.rot[3], m.rot[4], m.rot[5], m.steep, m.rot[6], m.rot[7], m.rot[8], m.mid]); u.set(mv ? mv.m : [1, 0, 0, 1], 20); u.set([mv?.o[0] ?? 0, mv?.o[1] ?? 0, history ? 1 : 0, m.person ? 1 : 0], 24); u.set([0.5 / Math.tan(FOV / 2), id, 0.02, m.person ? 1 : 0], 28); return u; };
+  /** A picture has been understood: its shape becomes the one that is carried forward. */
   function seen(m: Report) {
-    flying--; const raw = pending.get(m.id); pending.delete(m.id); if (!raw) return; if (raw.width !== W || (out && m.id < out.id)) { spare.push(raw); return; } const t0 = performance.now();
+    flying--; const raw = pending.get(m.id); pending.delete(m.id); if (!raw) return; if (raw.width !== W || (key && m.id < key.m.id)) { drop(raw); return; } const t0 = performance.now();
     if (T.share?.width !== m.sw) { T.share?.destroy(); T.other?.destroy(); T.share = device.createTexture({ size: [m.sw, m.sh], format: 'rgba8unorm', usage: 6 }); T.other = device.createTexture({ size: [m.sw, m.sh], format: 'rgba8unorm', usage: 6 }); }
-    put(T.net, m.geo, 8); put(T.matte, m.matte, 2); put(T.share, m.share, 4); put(T.other, m.other, 4); draw(m.px);
-    const prev = sets[cur], s = sets[(cur = (cur + 1) % sets.length)], old = prev.raw && before ? prev.raw : null; if (s.raw) spare.push(s.raw); s.raw = raw;
-    const mv = m.px && before && m.px.length === before.px.length ? similarity(m.px, before.px, W / H) : null; const u = new Float32Array(36), g0 = s.geoT; u.set([W, H, g0.width, g0.height, m.view.x, m.view.y, m.view.w, m.view.h, m.rot[0], m.rot[1], m.rot[2], m.dist, m.rot[3], m.rot[4], m.rot[5], m.steep, m.rot[6], m.rot[7], m.rot[8], m.mid]); u.set(mv ? mv.m : [1, 0, 0, 1], 20); u.set([mv?.o[0] ?? 0, mv?.o[1] ?? 0, out && old ? 1 : 0, m.person ? 1 : 0], 24); u.set([0.5 / Math.tan(FOV / 2), id, 0.02, m.person ? 1 : 0], 28);
-    const e = device.createCommandEncoder(); device.queue.writeBuffer(U, 0, u); const go = (entry: string, b: Record<string, any>, t: GPUTexture, S = S0) => g.run(e, 'live', entry, { L: U, smp, S, ...b }, t);
-    go('color', { a: raw, o16: s.color }, s.color); go('fit', { a: raw, b: T.matte, o16: T.fit }, T.fit); go('matte', { a: raw, b: T.fit, c: prev.alpha, d: old ?? raw, o32: s.alpha }, s.alpha);
-    go('geo', { a: T.net, b: T.steady, o16: T.geoA }, T.geoA); e.copyTextureToTexture({ texture: T.geoA }, { texture: T.steady }, [T.geoA.width, T.geoA.height]);
-    let a = T.steady, b = T.geoB, c = g0; for (const S of steps) { go('relax', { a: T.steady, b: a, o16: b }, b, S); [a, b, c] = [b, c, b]; } // ends in geoB or geoT
-    if (a !== g0) e.copyTextureToTexture({ texture: a }, { texture: g0 }, [g0.width, g0.height]); go('split', { a: g0, o32: s.depth }, s.depth);
-    go('parts', { a: T.share, b: T.ink, c: T.other, d: T.ink2, o8: s.parts0, p8: s.parts1 }, s.parts0);
-    go('room', { a: s.color, b: s.alpha, c: T.roomA, o16: T.roomB }, T.roomB); [T.roomA, T.roomB] = [T.roomB, T.roomA]; go('seed', { a: T.roomA, o16: pyr[0].a }, pyr[0].a);
-    for (let i = 1; i < pyr.length; i++) go('pull', { a: pyr[i - 1].a, o16: pyr[i].a }, pyr[i].a); let up = pyr[pyr.length - 1].a; for (let i = pyr.length - 2; i >= 0; i--) { const t = i ? pyr[i].b : s.roomColor; go('push', { a: pyr[i].a, b: up, o16: t }, t); up = t; }
-    device.queue.submit([e.finish()]); before = m.px ? { px: m.px } : old || out ? { px: new Float64Array(0) } : null; if (m.px) { let x = 0; for (let i = 0; i < m.px.length; i += 2) x += m.px[i] / (m.px.length / 2); aim(x); }
-    const now = performance.now(); for (const [k, v] of Object.entries(m.ms)) stat(k, v); stat('gpu upload', now - t0); if (shownT) stat('fps', 1000 / Math.max(1, now - shownT)); shownT = now; stat('delay', now - m.t);
-    out = { id: m.id, time: m.t, width: W, height: H, fovY: FOV, inputs: { color: s.color, depth: s.depth, normal: s.normal, alpha: s.alpha, parts0: s.parts0, parts1: s.parts1, roomColor: s.roomColor, roomGeo: T.roomGeo }, face: m.pose ?? undefined, person: m.person, cpu: m.cpu }; me.label = ''; me.progress = 1;
+    put(T.net, m.geo, 8); put(T.matte, m.matte, 2); put(T.share, m.share, 4); put(T.other, m.other, 4); draw(m.px); if (m.moved !== moves) { moves = m.moved; const e = device.createCommandEncoder(); e.copyTextureToTexture({ texture: T.blank }, { texture: T.roomA }, [T.roomA.width, T.roomA.height]); device.queue.submit([e.finish()]); }
+    const mv = m.px && before && m.px.length === before.px.length ? similarity(m.px, before.px, W / H) : null; device.queue.writeBuffer(U, 0, facts(m, mv, !!key)); const e = device.createCommandEncoder(), run = go(e, U);
+    run('geo', { a: T.net, b: T.steady, o16: T.geoA }, T.geoA); e.copyTextureToTexture({ texture: T.geoA }, { texture: T.steady }, [T.geoA.width, T.geoA.height]);
+    let a = T.steady, b = T.geoB, c = T.geoK; for (const S of steps) { run('relax', { a: T.steady, b: a, o16: b }, b, S); [a, b, c] = [b, c, b]; } // ends in geoB or geoK
+    if (a !== T.geoK) e.copyTextureToTexture({ texture: a }, { texture: T.geoK }, [a.width, a.height]);
+    run('parts', { a: T.share, b: T.ink, c: T.other, d: T.ink2, o8: T.partsA, p8: T.partsB }, T.partsA); for (let i = 3; i >= 0; i--) run('small', { a: i === 3 ? raw : levels[i + 1].key, o16: levels[i].key }, levels[i].key);
+    device.queue.submit([e.finish()]); drop(key?.raw); key = { raw, m, fresh: true }; before = m.px ? { px: m.px } : { px: new Float64Array(0) }; if (m.px) { let x = 0; for (let i = 0; i < m.px.length; i += 2) x += m.px[i] / (m.px.length / 2); aim(x); }
+    const now = performance.now(); for (const [k, v] of Object.entries(m.ms)) stat(k, v); stat('key upload', now - t0); if (keyT) stat('shapes/s', 1000 / Math.max(1, now - keyT)); keyT = now;
+  }
+  /** Puts the last shape onto the newest picture. */
+  function show(raw: GPUTexture, t: number) {
+    const k = key!, m = k.m, prev = sets[cur], s = sets[(cur = (cur + 1) % sets.length)]; device.queue.writeBuffer(V, 0, facts(m, null, !!last)); const e = device.createCommandEncoder(), run = go(e, V);
+    for (let i = 3; i >= 0; i--) run('small', { a: i === 3 ? raw : levels[i + 1].now, o16: levels[i].now }, levels[i].now);
+    let f = levels[3].g; for (let i = 0; i < 4; i++) { const l = levels[i], guess = i ? levels[i - 1].g : f, S = i ? SEEK[Math.min(3, i + 1)] : k.fresh ? SEEK[1] : SEEK[0]; run('flow', { a: l.now, b: l.key, c: i ? guess : T.guess, o16: l.f }, l.f, S); run('calm', { a: l.now, c: l.f, o16: l.g }, l.g); if (!i) e.copyTextureToTexture({ texture: l.g }, { texture: T.guess }, [l.g.width, l.g.height]); f = l.g; }
+    run('color', { a: raw, o16: s.color }, s.color); run('fit', { a: raw, b: T.matte, d: f, o16: T.fit }, T.fit); run('matte', { a: raw, b: T.fit, c: prev.alpha, d: last?.raw ?? raw, o32: s.alpha }, s.alpha);
+    run('carry', { a: T.geoK, d: f, o16: s.geoT }, s.geoT); run('split', { a: s.geoT, o32: s.depth }, s.depth); run('carryParts', { a: T.partsA, b: T.partsB, d: f, o8: s.parts0, p8: s.parts1 }, s.parts0);
+    if (k.fresh) { // the empty room changes slowly: only with each new shape
+      run('room', { a: s.color, b: s.alpha, c: T.roomA, o16: T.roomB }, T.roomB); [T.roomA, T.roomB] = [T.roomB, T.roomA]; run('seed', { a: T.roomA, o16: pyr[0].a }, pyr[0].a);
+      for (let i = 1; i < pyr.length; i++) run('pull', { a: pyr[i - 1].a, o16: pyr[i].a }, pyr[i].a); let up = pyr[pyr.length - 1].a; for (let i = pyr.length - 2; i >= 0; i--) { const o = i ? pyr[i].b : T.roomColor; run('push', { a: pyr[i].a, b: up, o16: o }, o); up = o; } }
+    device.queue.submit([e.finish()]); k.fresh = false; drop(last?.raw); last = { raw: hold(raw) }; shows++;
+    const now = performance.now(); if (shownT) stat('fps', 1000 / Math.max(1, now - shownT)); shownT = now; stat('delay', now - t); stat('shape age', t - m.t);
+    out = { id: shows, time: t, width: W, height: H, fovY: FOV, inputs: { color: s.color, depth: s.depth, normal: s.normal, alpha: s.alpha, parts0: s.parts0, parts1: s.parts1, roomColor: T.roomColor, roomGeo: T.roomGeo }, face: m.pose ?? undefined, person: m.person, cpu: m.cpu }; me.label = ''; me.progress = 1;
   }
   (globalThis as any).perception = me; await ready; return me;
 }

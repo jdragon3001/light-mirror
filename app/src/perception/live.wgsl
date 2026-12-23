@@ -28,6 +28,44 @@ fn inside(q: vec2f) -> f32 {
 }
 fn past(uv: vec2f) -> vec2f { return vec2f(dot(L.mov.xy, uv - 0.5), dot(L.mov.zw, uv - 0.5)) + 0.5 + L.moveO.xy; }
 
+// ---- Carrying the shape forward. The networks are slower than the camera, so the newest picture is shown at once and the last
+// finished shape is moved onto it. "Key" = the picture that shape came from. Flow = where in the key a spot of the newest picture was (uv).
+// small: a = picture or finer level -> o16, a few times smaller
+@compute @workgroup_size(8, 8) fn small(@builtin(global_invocation_id) id: vec3u) {
+  let sz = textureDimensions(o16); if (any(id.xy >= sz)) { return; } let px = 1.0 / vec2f(sz); let uv = (vec2f(id.xy) + 0.5) * px; var v = vec3f(0);
+  for (var y = 0; y < 4; y++) { for (var x = 0; x < 4; x++) { v += textureSampleLevel(a, smp, uv + (vec2f(f32(x), f32(y)) - 1.5) * 0.25 * px, 0).rgb; } }
+  textureStore(o16, id.xy, vec4f(v / 16.0, 1.0));
+}
+fn differ(p: vec2f, m: vec2f, px: vec2f) -> f32 { var e = 0.0; // 5 x 5 patch, capped so that a covered corner does not decide
+  for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) { let q = p + vec2f(f32(x), f32(y)) * px; let t = textureSampleLevel(a, smp, q, 0).rgb - textureSampleLevel(b, smp, q + m, 0).rgb; e += min(dot(t, t), 0.03); } } return e; }
+// a = newest at this size, b = key at this size, c = flow so far (coarser, or the last frame's); S.x = search radius, S.y = 1 when c holds something
+@compute @workgroup_size(8, 8) fn flow(@builtin(global_invocation_id) id: vec3u) {
+  let sz = textureDimensions(o16); if (any(id.xy >= sz)) { return; } let px = 1.0 / vec2f(sz); let uv = (vec2f(id.xy) + 0.5) * px;
+  var m = vec2f(0); var best = differ(uv, m, px) - 0.0004;
+  if (S.y > 0.5) { let r = 1.5 / vec2f(textureDimensions(c)); for (var i = 0; i < 5; i++) { let o = vec2f(select(0.0, f32(1 - 2 * (i & 1)), i == 1 || i == 2), select(0.0, f32(1 - 2 * (i & 1)), i > 2)); let k = textureSampleLevel(c, smp, uv + o * r, 0).xy; let e = differ(uv, k, px); if (e < best) { best = e; m = k; } } }
+  let R = i32(S.x); let m0 = m;
+  for (var y = -R; y <= R; y++) { for (var x = -R; x <= R; x++) { if (x == 0 && y == 0) { continue; } let k = m0 + vec2f(f32(x), f32(y)) * px; let e = differ(uv, k, px) + 0.0002 * f32(x * x + y * y); if (e < best) { best = e; m = k; } } }
+  // between the pixels: a parabola through the neighbours' errors
+  let l = differ(uv, m - vec2f(px.x, 0), px); let g = differ(uv, m + vec2f(px.x, 0), px); let u = differ(uv, m - vec2f(0, px.y), px); let h = differ(uv, m + vec2f(0, px.y), px); let e0 = differ(uv, m, px);
+  m += 0.5 * px * clamp(vec2f((l - g) / max(l + g - 2.0 * e0, 1e-5), (u - h) / max(u + h - 2.0 * e0, 1e-5)), vec2f(-1), vec2f(1)) * smoothstep(0.0, 0.0015, min(l + g, u + h) - 2.0 * e0);
+  textureStore(o16, id.xy, vec4f(m, best, 1.0));
+}
+// The neighbour that agrees best with all the others, weighted by likeness of colour: removes stray vectors, keeps the outline. a = newest at this size, c = flow
+@compute @workgroup_size(8, 8) fn calm(@builtin(global_invocation_id) id: vec3u) {
+  let sz = vec2i(textureDimensions(o16)); let p = vec2i(id.xy); if (any(p >= sz)) { return; } let I = textureLoad(a, p, 0).rgb; var f: array<vec3f, 9>; var n = 0;
+  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = clamp(p + vec2i(x, y) * 2, vec2i(0), sz - 1); let t = textureLoad(a, q, 0).rgb - I; f[n] = vec3f(textureLoad(c, q, 0).xy, exp(-dot(t, t) / 0.006) + 0.02); n++; } }
+  var m = f[4].xy; var best = 1e9; for (var i = 0; i < 9; i++) { var e = 0.0; for (var j = 0; j < 9; j++) { e += f[j].z * distance(f[i].xy, f[j].xy); } if (e < best) { best = e; m = f[i].xy; } }
+  var sum = vec3f(0); for (var i = 0; i < 9; i++) { let w = f[i].z * exp(-pow(distance(f[i].xy, m) * 200.0, 2.0)); sum += vec3f(f[i].xy, 1) * w; } textureStore(o16, id.xy, vec4f(sum.xy / max(sum.z, 1e-6), 0, 1));
+}
+// a = key geometry, d = flow -> o16 on the newest picture
+@compute @workgroup_size(8, 8) fn carry(@builtin(global_invocation_id) id: vec3u) {
+  let sz = textureDimensions(o16); if (any(id.xy >= sz)) { return; } let uv = (vec2f(id.xy) + 0.5) / vec2f(sz); let g = textureSampleLevel(a, smp, uv + textureSampleLevel(d, smp, uv, 0).xy, 0); textureStore(o16, id.xy, vec4f(normalize(g.xyz + vec3f(0, 0, 1e-5)), g.w));
+}
+// a, b = key parts, d = flow -> o8, p8
+@compute @workgroup_size(8, 8) fn carryParts(@builtin(global_invocation_id) id: vec3u) {
+  let sz = textureDimensions(o8); if (any(id.xy >= sz)) { return; } let uv = (vec2f(id.xy) + 0.5) / vec2f(sz); let q = uv + textureSampleLevel(d, smp, uv, 0).xy; textureStore(o8, id.xy, textureSampleLevel(a, smp, q, 0)); textureStore(p8, id.xy, textureSampleLevel(b, smp, q, 0));
+}
+
 // a = camera frame as sent -> o16 linear light
 @compute @workgroup_size(8, 8) fn color(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= textureDimensions(o16))) { return; }
@@ -35,14 +73,14 @@ fn past(uv: vec2f) -> vec2f { return vec2f(dot(L.mov.xy, uv - 0.5), dot(L.mov.zw
 }
 
 // Colour-guided matte (He's guided filter, coefficients at the network's size, applied at full size).
-// a = raw frame, b = network matte. S.x = radius. First the local means, then the line that fits matte to colour.
+// a = newest frame, b = network matte of the key, d = flow. S.x = radius. First the local means, then the line that fits matte to colour.
 @compute @workgroup_size(8, 8) fn fit(@builtin(global_invocation_id) id: vec3u) {
   let sz = textureDimensions(o16); if (any(id.xy >= sz)) { return; }
   let q0 = (vec2f(id.xy) + 0.5) / vec2f(sz); let px = 1.0 / vec2f(sz);
   var m = vec3f(0); var p = 0.0; var mp = vec3f(0); var rr = vec3f(0); var gb = vec3f(0); var n = 0.0; // rr: xx xy xz, gb: yy yz zz
   let R = i32(S.x);
   for (var y = -R; y <= R; y++) { for (var x = -R; x <= R; x++) {
-    let q = q0 + vec2f(f32(x), f32(y)) * px; let I = textureSampleLevel(a, smp, L.crop.xy + q * L.crop.zw, 0).rgb; let v = textureSampleLevel(b, smp, q, 0).x;
+    let q = q0 + vec2f(f32(x), f32(y)) * px; let at = L.crop.xy + q * L.crop.zw; let I = textureSampleLevel(a, smp, at, 0).rgb; let v = textureSampleLevel(b, smp, inCrop(at + textureSampleLevel(d, smp, at, 0).xy), 0).x;
     m += I; p += v; mp += I * v; rr += I.x * I; gb += vec3f(I.y * I.y, I.y * I.z, I.z * I.z); n += 1.0; } }
   m /= n; p /= n; mp = mp / n - m * p; let e = 6e-4;
   let xx = rr.x / n - m.x * m.x + e; let xy = rr.y / n - m.x * m.y; let xz = rr.z / n - m.x * m.z; let yy = gb.x / n - m.y * m.y + e; let yz = gb.y / n - m.y * m.z; let zz = gb.z / n - m.z * m.z + e;

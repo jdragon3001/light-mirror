@@ -6,7 +6,7 @@ src, out = sys.argv[1:3]; size = tuple(int(v) for v in sys.argv[3:5]) if len(sys
 net = OnnxMPS(src, {'batch_size': 1}, device='cpu', size=size); h, w = size or [d.dim_value for d in net.g.input[0].type.tensor_type.shape.dim][2:]
 class Wrap(torch.nn.Module):
     def forward(s, x):
-        v = dict(net.c); v[net.ins[0]] = x
+        v = dict(net.c); v[net.ins[0]] = x * 2 - 1 if 'signed' in sys.argv else x      # signed: the network wants colours from -1 to 1
         for k, (op, i, o, a) in enumerate(net.steps):
             r = net.run(op, [v[n] if n else None for n in i], a, torch.float32, len(o))
             for n, q in zip(o, r if isinstance(r, (tuple, list)) else [r]): v[n] = q
@@ -16,7 +16,7 @@ x = torch.nn.functional.interpolate(torch.rand(1, 3, 16, 16), size=(h, w), mode=
 with torch.no_grad(): tr = torch.jit.trace(Wrap().eval(), x, check_trace=False); ref = tr(x)
 say('traced')
 if 'check' in sys.argv:
-    import onnxruntime as ort; o = ort.InferenceSession(src, providers=['CPUExecutionProvider']); q = o.run(None, {o.get_inputs()[0].name: x.numpy()}); say('torch against onnxruntime', [float(abs(a - b.numpy()).mean()) for a, b in zip(q, ref)])
+    import onnxruntime as ort; o = ort.InferenceSession(src, providers=['CPUExecutionProvider']); q = o.run(None, {o.get_inputs()[0].name: x.numpy() * 2 - 1 if 'signed' in sys.argv else x.numpy()}); say('torch against onnxruntime', [float(abs(a - b.numpy()).mean()) for a, b in zip(q, ref)])
 m = ct.convert(tr, inputs=[ct.TensorType('image', x.shape)], outputs=[ct.TensorType(f'out{k}') for k in range(len(net.outs))], minimum_deployment_target=ct.target.macOS15, compute_precision=ct.precision.FLOAT16, compute_units=ct.ComputeUnit.CPU_AND_NE, skip_model_load=True)
 tmp = out.replace('.mlpackage', '.part.mlpackage'); m.save(tmp); os.rename(tmp, out); say('saved', out)      # whole or not there: the server starts the helper as soon as it sees the file
 np.savez(out.replace('.mlpackage', '.ref.npz'), x=x.numpy(), **{f'out{k}': r.numpy() for k, r in enumerate(ref)})

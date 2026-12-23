@@ -88,6 +88,9 @@ class OnnxMPS:
         if op == 'Pad': p = L(x[1]); n = x[0].dim(); q = sum(([p[k], p[k + n]] for k in range(n - 1, -1, -1)), []); m = a.get('mode', 'constant'); return F.pad(x[0], q) if m == 'constant' else F.pad(x[0], q[:4], mode={'edge': 'replicate', 'reflect': 'reflect'}[m])
         if op == 'Gemm': assert not a.get('transA'); w = x[1].T if a.get('transB') else x[1]; return a.get('alpha', 1.) * x[0] @ w + (a.get('beta', 1.) * x[2] if len(x) > 2 else 0)
         if op == 'Identity': return x[0]
+        if op == 'GlobalAveragePool': return x[0].mean((2, 3), keepdim=True)
+        if op == 'BatchNormalization': return F.batch_norm(x[0], x[3], x[4], x[1], x[2], eps=a.get('epsilon', 1e-5))
+        if op == 'InstanceNormalization': return F.instance_norm(x[0], weight=x[1], bias=x[2], eps=a.get('epsilon', 1e-5))
         raise NotImplementedError(op)
 if __name__ == '__main__':
     import sys, time, onnxruntime as ort, cv2
