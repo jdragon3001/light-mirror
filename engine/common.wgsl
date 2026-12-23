@@ -41,3 +41,5 @@ fn basis(n: vec3f) -> mat3x3f {
   let s = select(-1.0, 1.0, n.z >= 0.0); let a = -1.0 / (s + n.z); let b = n.x * n.y * a;
   return mat3x3f(vec3f(1.0 + s * n.x * n.x * a, s * b, -s * n.x), vec3f(b, s + n.y * n.y * a, -n.y), n);
 }
+// Balls and shards in the room, as spheres for shadows and bounce. xyz metres, w radius.
+struct Props { n: vec4f, s: array<vec4f, 32>, c: array<vec4f, 32> } // c: colour, w = how much light it stops

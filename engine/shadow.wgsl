@@ -9,6 +9,17 @@
 @group(0) @binding(5) var thick: texture_2d<f32>;
 @group(0) @binding(6) var outP: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(7) var outR: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(8) var<uniform> props: Props;
+
+fn propBlock(P: vec3f, L: vec3f) -> f32 {
+  var t = 1.0; let d = L - P; let len = length(d); let w = d / len;
+  for (var i = 0u; i < u32(props.n.x); i++) {
+    let c = props.s[i].xyz - P; let b = dot(c, w); if (b <= 0.0 || b >= len) { continue; }
+    if (dot(c, c) < props.s[i].w * props.s[i].w * 1.02) { continue; }
+    if (dot(c, c) - b * b < props.s[i].w * props.s[i].w) { t *= 1.0 - props.c[i].w; }
+  }
+  return t;
+}
 
 fn march(P: vec3f, L: vec3f, jitter: f32, person: bool, steps: f32) -> f32 {
   // Clip the ray at the camera's near side.
@@ -60,7 +71,7 @@ fn vis(P: vec3f, n: vec3f, px: vec2f, person: bool, li: u32) -> f32 {
   for (var i = 0.0; i < N; i += 1.0) {
     let u = fract(r2(i) + vec2f(r0, r1)); let r = sqrt((i + u.x) / N); let phi = 2.0 * PI * u.y;
     let Lp = l.pos + (B[0] * cos(phi) + B[1] * sin(phi)) * r * l.radius;
-    v += march(P + n * 0.0015, Lp, fract(r1 + i * 0.61803), person, F.steps);
+    v += propBlock(P, Lp) * march(P + n * 0.0015, Lp, fract(r1 + i * 0.61803), person, F.steps);
   }
   return v / N;
 }

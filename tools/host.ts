@@ -1,7 +1,7 @@
 // Node host for the light engine (Dawn): loads G-buffer folders, renders, writes pictures.
 import { create, globals } from 'webgpu';
 import fs from 'node:fs'; import path from 'node:path'; import { execFileSync, spawnSync } from 'node:child_process';
-import { LightEngine, FILM, type Inputs, type Lamp, type Settings } from '../engine/engine.ts';
+import { LightEngine, FILM, type Inputs, type Lamp, type Prop, type Settings } from '../engine/engine.ts';
 import type { Sources } from '../engine/gpu.ts';
 Object.assign(globalThis, globals);
 export const ROOT = path.resolve(import.meta.dirname, '..');
@@ -67,4 +67,4 @@ export function loadG(d: GPUDevice, dir: string): Loaded {
     alpha: upload(d, aw, ah, 'r32float', f32(path.join(dir, 'alpha.f32'))), parts0: upload(d, pw, ph, 'rgba8unorm', p0), parts1: upload(d, pw, ph, 'rgba8unorm', p1),
     roomColor: upload(d, roomC.w, roomC.h, 'rgba16float', toLinear(roomC.data)), roomGeo: upload(d, bd, bh, 'rgba16float', rg) } };
 }
-export { LightEngine, FILM }; export type { Lamp, Settings };
+export { LightEngine, FILM }; export type { Lamp, Prop, Settings };
