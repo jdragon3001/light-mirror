@@ -35,20 +35,29 @@ fn reach(uv: vec2f, dir: vec2f, d: f32, own: f32) -> f32 {
   }
   return r0;
 }
+/// Is this place an ear? In the picture an ear runs on into the head, so its outline does not show it is a sheet; its place does:
+/// 6 to 9 cm behind the eyes, 6 cm or more to the side, from the brow to the bottom of the nose.
+fn earAt(P: vec3f) -> f32 {
+  if (F.faceO.w <= 0.0) { return 0.0; } let q = P - F.faceO.xyz; let k = 0.063 / F.faceO.w; let x = abs(dot(q, F.faceX.xyz)) * k; let y = dot(q, F.faceY.xyz) * k; let z = dot(q, cross(F.faceX.xyz, F.faceY.xyz)) * k;
+  return smoothstep(0.056, 0.064, x) * smoothstep(-0.050, -0.062, z) * smoothstep(0.050, 0.035, y) * smoothstep(-0.080, -0.065, y);
+}
+/// Thickness of an ear x metres inside its outline: a rolled rim, then the thinnest part, then steadily thicker to the bowl.
+fn earSheet(x: f32) -> f32 { return 0.0024 + 0.0014 * exp(-pow((x - 0.0012) / 0.0014, 2.0)) + 0.42 * max(x - 0.004, 0.0) + 40.0 * pow(max(x - 0.010, 0.0), 2.0); }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let sz = textureDimensions(outT); if (any(id.xy >= sz)) { return; }
   let uv = (vec2f(id.xy) + 0.5) / vec2f(sz);
   let d = max(textureSampleLevel(geo, smp, uv, 0).w, 0.1);
   let own = max(textureSampleLevel(alpha, smp, uv, 0).x, 0.5);
-  var t = 0.2; var half = 0.1;
+  var t = 0.2; var half = 0.1; var x = 0.1;
   for (var k = 0; k < 8; k++) {
     let a = (f32(k) + 0.5) * PI / 8.0; let dir = vec2f(cos(a), sin(a));
     let p = reach(uv, dir, d, own); let q = reach(uv, -dir, d, own);
-    t = min(t, 2.0 * sqrt((p + 5e-4) * (q + 5e-4))); half = min(half, 0.5 * (p + q));
+    t = min(t, 2.0 * sqrt((p + 5e-4) * (q + 5e-4))); half = min(half, 0.5 * (p + q)); x = min(x, min(p, q));
   }
   let skin = textureSampleLevel(parts0, smp, uv, 0).x;
   let plate = mix(1.0, mix(0.32, 1.0, smoothstep(0.013, 0.024, half)), skin);
-  textureStore(outT, id.xy, vec4f(clamp(t * plate * mix(1.0, 1.3, smoothstep(0.08, 0.13, t)), 0.0015, 0.2)));
+  let body = t * plate * mix(1.0, 1.3, smoothstep(0.08, 0.13, t));
+  textureStore(outT, id.xy, vec4f(clamp(mix(body, min(body, earSheet(x)), earAt(viewPos(F, uv, d)) * skin), 0.0015, 0.2)));
 }
 
 @compute @workgroup_size(8, 8) fn thru(@builtin(global_invocation_id) id: vec3u) {

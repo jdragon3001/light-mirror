@@ -1,6 +1,7 @@
 // Soft shadows from sphere lights: rays from each visible point to random points on the orb,
 // marched through two stacked height fields (person in front, room behind).
 //!include common
+//!include lens
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var smp: sampler;
 @group(0) @binding(2) var geoP: texture_2d<f32>;
@@ -11,7 +12,15 @@
 @group(0) @binding(7) var outR: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(8) var<uniform> props: Props;
 @group(0) @binding(9) var trust: texture_2d<f32>; // 1 where the person's depth was seen, 0 where fill.wgsl made it up
+@group(0) @binding(10) var parts1: texture_2d<f32>;
+@group(0) @binding(11) var specs: texture_2d<f32>; // specs.wgsl
 
+/// Spectacle frames are not in the depth map: where the ray meets the plane of the lenses, look up what is seen there.
+fn frameBlock(pl: LensPlane, P: vec3f, L: vec3f) -> f32 {
+  let h = dot(P - pl.o, pl.n); let g = dot(L - pl.o, pl.n); if (h > -0.002 || g < 0.004 || h < -0.09) { return 1.0; }
+  let X = P + (L - P) * (h / (h - g)); let q = X - pl.o; if (abs(dot(q, pl.x)) > 0.075 || abs(dot(q, pl.y)) > 0.035) { return 1.0; }
+  return 1.0 - 0.96 * smoothstep(0.15, 0.6, textureSampleLevel(parts1, smp, projUV(F, X), 0).y);
+}
 fn propBlock(P: vec3f, L: vec3f) -> f32 {
   var t = 1.0; let d = L - P; let len = length(d); let w = d / len;
   for (var i = 0u; i < u32(props.n.x); i++) {
@@ -73,10 +82,11 @@ fn vis(P: vec3f, n: vec3f, px: vec2f, person: bool, li: u32) -> f32 {
   let nv = max(dot(n, normalize(-P)), 0.08); let slope = min(sqrt(1.0 - nv * nv) / nv * -P.z / F.focal * F.full.x / F.geo.x, 0.008);
   let B = basis(w); let N = F.rays; var v = 0.0;
   let r0 = ign(px, fract(F.frame * 0.618) * 64.0); let r1 = ign(px + 37.0, fract(F.frame * 0.754) * 64.0 + f32(li) * 11.0);
+  let pl = lensPlane(F); let glasses = person && pl.on && textureLoad(specs, vec2i(16, 0), 0).x > 0.3 && distance(P, pl.o) < 0.16 && textureSampleLevel(parts1, smp, projUV(F, P), 0).y < 0.4;
   for (var i = 0.0; i < N; i += 1.0) {
     let u = fract(r2(i) + vec2f(r0, r1)); let r = sqrt((i + u.x) / N); let phi = 2.0 * PI * u.y;
     let Lp = l.pos + (B[0] * cos(phi) + B[1] * sin(phi)) * r * l.radius;
-    v += propBlock(P, Lp) * march(P + n * 0.0015, Lp, fract(r1 + i * 0.61803), person, F.steps, slope);
+    v += select(1.0, frameBlock(pl, P, Lp), glasses) * propBlock(P, Lp) * march(P + n * 0.0015, Lp, fract(r1 + i * 0.61803), person, F.steps, slope);
   }
   return v / N;
 }
