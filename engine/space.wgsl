@@ -4,6 +4,9 @@ struct U { mvp: mat4x4f, focal: vec4f, opt: vec4f } // focal: focal px, w, h, gr
 @group(0) @binding(1) var geo: texture_2d<f32>;
 @group(0) @binding(2) var pic: texture_2d<f32>;
 @group(0) @binding(3) var alpha: texture_2d<f32>;
+@group(0) @binding(4) var lampOn: texture_2d<f32>;  // lamp light on the room, white-surface brightness
+@group(0) @binding(5) var alb: texture_2d<f32>;
+fn enc(c: vec3f) -> vec3f { let x = clamp(c, vec3f(0), vec3f(1)); return select(1.055 * pow(x, vec3f(1.0 / 2.4)) - 0.055, x * 12.92, x <= vec3f(0.0031308)); }
 struct V { @builtin(position) p: vec4f, @location(0) c: vec3f, @location(1) q: vec2f }
 @vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> V {
   let gw = u32(u.focal.w); let gh = u32(u.opt.y); let c = vec2f(f32(i % gw) + 0.5, f32(i / gw) + 0.5) / vec2f(f32(gw), f32(gh));
@@ -15,7 +18,9 @@ struct V { @builtin(position) p: vec4f, @location(0) c: vec3f, @location(1) q: v
   let size = d * u.focal.y / u.focal.x / f32(gw) * u.opt.z / max(abs(n.z), 0.3);
   let show = select(1.0, 0.0, d < 0.05 || (u.opt.x > 0.5 && a < 0.5));
   o.p = u.mvp * vec4f(P + (t * corner.x + b * corner.y) * size, 1) * show; o.q = corner;
-  var col = textureLoad(pic, vec2i(c * vec2f(textureDimensions(pic))), 0).rgb; if (u.opt.x < 0.5 && a > 0.4) { col = vec3f(0.035); }
-  o.c = col * u.opt.w; return o;
+  var col = textureLoad(pic, vec2i(c * vec2f(textureDimensions(pic))), 0).rgb;
+  if (u.opt.x < 0.5) { let l = textureLoad(lampOn, vec2i(c * vec2f(textureDimensions(lampOn))), 0).rgb * textureLoad(alb, vec2i(c * vec2f(textureDimensions(alb))), 0).rgb;
+    let x = col * u.opt.w + l; col = enc(x / (1.0 + 0.35 * x)); }
+  o.c = col; return o;
 }
 @fragment fn fs(v: V) -> @location(0) vec4f { if (dot(v.q, v.q) > 1.0) { discard; } return vec4f(v.c, 1); }

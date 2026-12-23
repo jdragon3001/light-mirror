@@ -55,7 +55,7 @@ async function boot() {
     for (const f of world?.orbs() ?? []) if (lamps.length < 4) lamps.push({ pos: f.pos, radius: f.radius, rgb: f.rgb });
     engine.s.roomDim += ((ui.compare ? 1 : ui.room) - engine.s.roomDim) * Math.min(1, dt * 5); const enc = device.createCommandEncoder(), props = world?.props() ?? [];
     engine.render(enc, s.inputs, ui.compare ? [] : lamps, s.fovY, s.face, ui.compare ? [] : props); shown = Math.min(1, shown + dt * 1.2);
-    if (ui.space) screen.room(enc, orbit, dt, s, engine.output, s.inputs.roomColor, engine.tex('geoP'), engine.tex('geoR'), [...lamps.map(l => ({ pos: l.pos, r: l.radius, c: l.rgb.map(v => Math.min(1, 0.4 + v)) as V3 })), ...props.map(p => ({ pos: p.pos, r: p.radius, c: p.color }))], world?.planes().map(p => p.polygon) ?? []);
+    if (ui.space) screen.room(enc, orbit, dt, s, engine.output, s.inputs.roomColor, engine.tex('geoP'), engine.tex('geoR'), engine.tex('dirR'), engine.tex('albR'), engine.s.roomDim, [...lamps.map(l => ({ pos: l.pos, r: l.radius, c: l.rgb.map(v => Math.min(1, 0.4 + v)) as V3 })), ...props.map(p => ({ pos: p.pos, r: p.radius, c: p.color }))], world?.planes().map(p => p.polygon) ?? []);
     else screen.mirror(enc, engine.output, shown);
     const t0 = performance.now(); busy++; device.queue.submit([enc.finish()]); device.queue.onSubmittedWorkDone().then(() => { busy--; const ms = performance.now() - t0; slow = slow * 0.95 + ms * 0.05; });
     if (!frames) view.gate('', 1); frames++; times.push(now); while (times[0] < now - 1000) times.shift(); fps = times.length;

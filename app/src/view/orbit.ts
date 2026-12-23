@@ -6,7 +6,7 @@ export function mul(a: M, b: M): M { const o = new Float32Array(16); for (let c 
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; const unit = (a: V3): V3 => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 export class Orbit {
-  home = { yaw: 0.5, pitch: 0.28, dist: 1.6, at: [0, -0.05, -0.8] as V3 };
+  home = { yaw: 0.62, pitch: 0.3, dist: 1.55, at: [0, -0.06, -0.85] as V3 };
   goal = structuredClone(this.home); now = structuredClone(this.home); floor = -1.2; auto = false; private spin: [number, number] = [0, 0];
   drag(dx: number, dy: number) { this.auto = false; this.goal.yaw -= dx * 0.006; this.goal.pitch = clamp(this.goal.pitch + dy * 0.006, -0.35, 1.5); this.spin = [-dx * 0.006, dy * 0.006]; }
   release() { this.goal.yaw += this.spin[0] * 8; this.goal.pitch = clamp(this.goal.pitch + this.spin[1] * 8, -0.35, 1.5); this.spin = [0, 0]; }
