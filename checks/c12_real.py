@@ -41,7 +41,7 @@ def one(d):
     keep=out+'/baseline.npz'; key=json.dumps([[n,D[k].tolist()] for n,k in pick.items()])
     if '--redo' in flags or not os.path.exists(keep) or str(np.load(keep)['key'])!=key: np.savez_compressed(keep,key=key,im=np.stack([np.round(x*255).astype('u1') for x in Baseline()(g,[D[k] for k in pick.values()])]))
     if arg0=='base': return print('baseline kept:',keep,flush=True)
-    json.dump(dict(dim=0,fill=0,lamps=[dict(id=n,pos=(c+1.4*(D[k]*([-1,1,1] if mir else 1))).tolist(),radius=.04,rgb=[4]*3) for n,k in pick.items()]),open(out+'/jobs.json','w')); subprocess.run(['npx','tsx','tools/lampdump.ts',stage(d),out+'/jobs.json',out],check=True,cwd=R)
+    json.dump(dict(dim=0,fill=0,lamps=[dict(id=n,pos=(c+1.4*(D[k]*([-1,1,1] if mir else 1))).tolist(),radius=.04,rgb=[4]*3) for n,k in pick.items()]),open(out+'/jobs.json','w')); subprocess.run(['npx','tsx','tools/lampdump.ts',stage(d),out+'/jobs.json',out],check=True,cwd=os.environ.get('C12_ENGINE',R)) # C12_ENGINE: a frozen copy of the project, so the engine cannot change between people
     import torch,lpips; net=lpips.LPIPS(net='alex',model_path=R+'/data/models/lpips/alex.pth',verbose=False); ten=lambda x:torch.from_numpy(np.ascontiguousarray(x)).permute(2,0,1)[None].float()*2-1; rows=[]
     A=lambda k:np.fromfile(f'{out}/{k}.f16',np.float16).reshape(H,W,4)[...,:3]; alb=A('albP')
     ready=np.load(keep)['im'].astype('f4')/255; raw={}
