@@ -152,31 +152,19 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
     c += (1.0 - a) * select(vec3f(0), lit(P, n, vec4f(n, 0), ar.rgb * wall, textureSampleLevel(visR, smp, uv, 0), textureSampleLevel(irrR, smp, uv, 0).rgb,
       textureSampleLevel(bncR, smp, uv, 0).rgb, Mat(vec4f(0), vec4f(0), 0.3, vec4f(1), vec4f(0), 0.0, 0.0, 1.0, 0.3, 1.0)), g.w > 0.05);
   }
-  // The orb itself, hidden by whatever stands in front of it. Alpha carries it separately for bloom.
+  // A bare ball of light, hidden by whatever stands in front of it. Lamps with a body (glass, flame) are drawn in props.wgsl.
   var orb = vec3f(0);
   for (var i = 0u; i < min(u32(F.nLights), 4u); i++) {
     let l = F.lights[i]; if (l.on < 0.5 || abs(l.on - 4.0) < 0.5 || l.pos.z > -0.05) { continue; }
-    let ray = normalize(viewPos(F, uv, 1.0)); let tca = dot(l.pos, ray); var dd = sqrt(max(dot(l.pos, l.pos) - tca * tca, 0.0));
+    let ray = normalize(viewPos(F, uv, 1.0)); let tca = dot(l.pos, ray); let dd = sqrt(max(dot(l.pos, l.pos) - tca * tca, 0.0));
     let px = -l.pos.z / F.focal; // one pixel in metres at the orb
-    var glass = -1.0; // brightness of a shaped lamp's own surface, against its middle
-    if (l.on > 1.5) { let q = (viewPos(F, uv, -l.pos.z) - l.pos) / l.radius; var t = 9.0;
-      if (l.on < 2.5) { // a candle flame: wide low down, drawn to a tip, 3.4 times as tall as wide, leaning as it burns; soft edges run through orange
-        let h = clamp((q.y + 1.0) / 3.4, 0.0, 1.0); let lean = 0.35 * h * h * sin(F.frame * 0.21) * sin(F.frame * 0.083 + 1.0);
-        let wide = 0.78 * pow(clamp(h * 4.0, 0.0, 1.0), 0.6) * pow(clamp(1.0 - h, 0.0, 1.0), 0.75) + 0.02; t = abs(q.x - lean) / wide + 3.0 * max(-1.0 - q.y, 0.0) + 3.0 * max(q.y - 2.4, 0.0);
-        glass = 1.6 * exp(-5.0 * t * t) * mix(0.02, 1.0, smoothstep(0.05, 0.4, h));
-      } else if (l.on > 4.5) { // one length of a neon tube; the next lamp carries it on (5.5 cm apart, radius 1.7 cm)
-        t = abs(q.x) / 0.42; glass = 1.15 * (0.5 + 0.5 * sqrt(max(1.0 - t * t, 0.0))) * step(abs(q.y), 1.618);
-      } else { // a pear-shaped bulb, frosted: hot in the middle, dimmer to the rim and the neck
-        let neck = mix(0.893, 0.45, smoothstep(0.3, 1.7, q.y)); t = select(abs(q.x) / neck, length(q.xy), q.y < 0.45);
-        glass = (0.012 + 1.5 * exp(-3.4 * dot(q.xy, q.xy))) * step(q.y, 1.75); }
-      dd = l.radius * min(t, 0.999) + 9.0 * step(select(1.0, 1.9, l.on < 2.5), t); }
-    let cover = select(smoothstep(l.radius + px, l.radius - px, dd), step(dd, l.radius), glass >= 0.0); if (cover <= 0.0) { continue; }
+    let cover = smoothstep(l.radius + px, l.radius - px, dd); if (cover <= 0.0) { continue; }
     let zFront = -l.pos.z - sqrt(max(l.radius * l.radius - dd * dd, 0.0));
     let gp = textureSampleLevel(geoP, smp, uv, 0).w; let gr = textureSampleLevel(geoR, smp, uv, 0).w;
     let clear = (1.0 - a * smoothstep(-0.004, 0.004, zFront - gp)) * select(1.0, 1.0 - (1.0 - a) * smoothstep(-0.01, 0.01, zFront - gr), gr > 0.05);
     // A frosted bulb: radiance = intensity / (area of disc), a touch brighter at the centre.
     let mu = sqrt(max(1.0 - dd * dd / (l.radius * l.radius), 0.0));
-    orb += l.rgb / (PI * l.radius * l.radius) * select(0.75 + 0.35 * mu, glass, glass >= 0.0) * cover * clear;
+    orb += l.rgb / (PI * l.radius * l.radius) * (0.75 + 0.35 * mu) * cover * clear;
   }
   textureStore(outL, id.xy, vec4f(min(c + orb, vec3f(6000.0)), 1.0));
 }

@@ -1,8 +1,9 @@
 /// <reference types="@webgpu/types" />
 import { Gpu, type Sources } from './gpu.ts';
 import { Camera } from './camera.ts';
+import { LAMP_MESHES, type LampShape } from './lampmesh.ts';
 
-export interface Lamp { pos: [number, number, number]; radius: number; rgb: [number, number, number]; on?: boolean; /** how it looks; the light it gives is a sphere's */ shape?: 'globe' | 'flame' | 'pear' | 'tube' | 'none' }
+export interface Lamp { pos: [number, number, number]; radius: number; rgb: [number, number, number]; on?: boolean; /** how it looks; the light it gives is a sphere's */ shape?: 'globe' | 'none' /* its body is among the props */ }
 export interface Settings {
   geoScale: number; rays: number; steps: number; atrous: number; roomDim: number; roomFill: number; bounce: number;
   detail: number; ambient: number; /* what a white sheet reads in the picture, linear; 0 = guess */ temporal: number; steady: number; /* share of the last frame's old-light and skin-tone fit that is kept, so a clip does not flicker with it */ bloom: number; sssSamples: number; debug: number;
@@ -26,8 +27,9 @@ export interface Inputs {
   clean?: GPUTexture;   // filled in by the camera model: the picture's light without its noise
 }
 
-/** A virtual thing in the room. kind: 0 plain, 1 metal, 2 glass or water, 3 glowing. blocks: share of lamp light it stops. */
-export interface Prop { shape?: 'ball' | 'shard' | 'rod'; pos: [number, number, number]; radius: number; basis?: number[]; color: [number, number, number]; kind: number; rough: number; blocks: number; variant?: number }
+/** A virtual thing in the room. kind: 0 plain, 1 metal, 2 glass or water, 3 glowing, 4 frosted glass with a light in it, 5 clear lamp glass, 6 flame, 7 glowing tube. blocks: share of lamp light it stops.
+ *  extra: for things that glow, seconds; for the rest, share of the lamps' light that never reaches them. */
+export interface Prop { shape?: 'ball' | 'shard' | 'rod' | LampShape; extra?: number; pos: [number, number, number]; radius: number; basis?: number[]; color: [number, number, number]; kind: number; rough: number; blocks: number; variant?: number }
 function sphereMesh(n = 48) { const v: number[] = [], i: number[] = []; for (let y = 0; y <= n / 2; y++) for (let x = 0; x <= n; x++) { const a = (x / n) * 2 * Math.PI, b = (y / (n / 2)) * Math.PI; const p = [Math.sin(b) * Math.cos(a), Math.cos(b), Math.sin(b) * Math.sin(a)]; v.push(...p, ...p); }
   for (let y = 0; y < n / 2; y++) for (let x = 0; x < n; x++) { const a = y * (n + 1) + x, b = a + n + 1; i.push(a, b, a + 1, a + 1, b, b + 1); } return { v, i }; }
 /** A closed rod, one unit in radius, from y = -1 to 1, with a slightly rounded rim. */
@@ -51,7 +53,7 @@ export class LightEngine {
     this.uBloom = this.fill([0.72, 0, 0, 0]);
     this.uProps = g.uniform(16 + 64 * 16, 'Props');
     this.bInst = device.createBuffer({ size: 80 * 256, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    for (const m of [sphereMesh(), shardMesh(), rodMesh()]) this.meshes.push(this.mesh(m));
+    for (const m of [sphereMesh(), shardMesh(), rodMesh(), ...Object.values(LAMP_MESHES).map(f => f())]) this.meshes.push(this.mesh(m));
     const G = (n: string, k = 1, f: GPUTextureFormat = 'rgba16float') => (this.t[n] = g.tex(w * s.geoScale * k, h * s.geoScale * k, f, n));
     const Full = (n: string, f: GPUTextureFormat = 'rgba16float') => (this.t[n] = g.tex(w, h, f, n));
     for (const n of ['visP', 'visR', 'tmpA', 'tmpB', 'histP', 'histR', 'dirP', 'dirR', 'irrP', 'geoR', 'geoB', 'geoS', 'geoH']) G(n);
@@ -84,16 +86,17 @@ export class LightEngine {
     const gw = t.visP.width, gh = t.visP.height, focal = (0.5 * this.h) / Math.tan(fovY / 2);
     const u = new Float32Array(this.uF.size / 4);
     u.set([this.w, this.h, gw, gh, focal, on.length, this.frame++ % 1024, s.roomDim, s.rays, s.steps, s.roomFill, s.bounce, s.detail, s.ambient, s.temporal, s.debug, s.bloom, 0, this.histValid ? s.steady : 0, 0]);
-    on.forEach((l, i) => u.set([...l.pos, l.radius, ...l.rgb, l.on === false ? 0 : l.shape === 'flame' ? 2 : l.shape === 'pear' ? 3 : l.shape === 'none' ? 4 : l.shape === 'tube' ? 5 : 1], 20 + i * 8));
+    on.forEach((l, i) => u.set([...l.pos, l.radius, ...l.rgb, l.on === false ? 0 : l.shape === 'none' ? 4 : 1], 20 + i * 8));
     if (face) { face.irises?.forEach((c, i) => c && u.set([...c, 1], 84 + i * 4)); u.set([...face.gaze, 0, ...face.origin, face.ipd, ...face.x, 0, ...face.y, 0], 92); }
     this.device.queue.writeBuffer(this.uF, 0, u);
 
     // Virtual balls: spheres first, then shards, so each mesh draws one run of instances.
-    const balls = props.filter(p => !p.shape || p.shape === 'ball').slice(0, 200), shards = props.filter(p => p.shape === 'shard').slice(0, 240 - balls.length), rods = props.filter(p => p.shape === 'rod').slice(0, 16), all = [...balls, ...shards, ...rods];
+    const balls = props.filter(p => !p.shape || p.shape === 'ball').slice(0, 200), shards = props.filter(p => p.shape === 'shard').slice(0, 224 - balls.length), rods = props.filter(p => p.shape === 'rod').slice(0, 16);
+    const bodies = Object.keys(LAMP_MESHES).map(k => props.filter(p => p.shape === k).slice(0, 3)), all = [...balls, ...shards, ...rods, ...bodies.flat()];
     const pu = new Float32Array(this.uProps.size / 4), iu = new Float32Array(all.length * 20); const solid = all.filter(p => p.blocks > 0).sort((a, b) => b.radius - a.radius).slice(0, 32);
     pu[0] = solid.length; solid.forEach((p, i) => { pu.set([...p.pos, p.radius], 4 + i * 4); pu.set([...p.color, p.blocks], 132 + i * 4); });
     all.forEach((p, i) => { const b = p.basis ?? [p.radius, 0, 0, 0, p.radius, 0, 0, 0, p.radius]; // 3x3 row-major: rotation x scale x radius
-      iu.set([b[0], b[1], b[2], p.pos[0], b[3], b[4], b[5], p.pos[1], b[6], b[7], b[8], p.pos[2], ...p.color, 1, p.kind, p.rough, 0, p.variant ?? 0], i * 20); });
+      iu.set([b[0], b[1], b[2], p.pos[0], b[3], b[4], b[5], p.pos[1], b[6], b[7], b[8], p.pos[2], ...p.color, 1, p.kind, p.rough, p.extra ?? 0, p.variant ?? 0], i * 20); });
     this.device.queue.writeBuffer(this.uProps, 0, pu); if (all.length) this.device.queue.writeBuffer(this.bInst, 0, iu);
 
     if (this.camera) this.camera.bloom = s.bloom; let I = this.camera?.begin(enc, I0) ?? I0; // picture -> light in the room
@@ -174,10 +177,10 @@ const prep = { F, smp, color: I.clean ?? I.color, bgColor: I.roomColor, alpha: I
     g.run(enc, 'matte', 'soften', { F, smp, lampIn: t.lamp, rim: t.rim, geoP, outP: t.out16 }, t.out16); enc.copyTextureToTexture({ texture: t.out16 }, { texture: t.lamp }, [this.w, this.h]);
     g.run(enc, 'copy', 'main', { smp, src: I.roomColor, dst: t.roomSoft }, t.roomSoft);
     g.draw(enc, 'props', { F, smp, geoP, geoR, alpha: I.alpha, room: I.roomColor, roomSoft: t.roomSoft, inst: this.bInst }, t.props, t.props,
-      [{ ...this.meshes[0], first: 0, n: balls.length }, { ...this.meshes[1], first: balls.length, n: shards.length }, { ...this.meshes[2], first: balls.length + shards.length, n: rods.length }]);
-    if (all.length) { g.run(enc, 'over', 'soft', { top: t.props, dst: t.out16 }, t.out16); enc.copyTextureToTexture({ texture: t.out16 }, { texture: t.props }, [this.w, this.h]); }
+      [{ ...this.meshes[0], first: 0, n: balls.length }, { ...this.meshes[1], first: balls.length, n: shards.length }, { ...this.meshes[2], first: balls.length + shards.length, n: rods.length }, ...bodies.map((b, i) => ({ ...this.meshes[3 + i], first: all.length - bodies.slice(i).flat().length, n: b.length }))]);
+    if (all.length) { g.run(enc, 'over', 'soft', { F, smp, top: t.props, dst: t.out16 }, t.out16); enc.copyTextureToTexture({ texture: t.out16 }, { texture: t.props }, [this.w, this.h]); }
     g.run(enc, 'ambient', 'main', { F, smp, color: seen, geoP, geoR, alpha: I.alpha, props: this.uProps, cover: t.props, fit: t.fit, rim: t.rim, empty, outM: t.mul }, t.mul);
-    if (all.length) { g.run(enc, 'over', 'main', { under: t.lamp, top: t.props, dst: t.out16 }, t.out16); enc.copyTextureToTexture({ texture: t.out16 }, { texture: t.lamp }, [this.w, this.h]); }
+    if (all.length) { g.run(enc, 'over', 'main', { F, smp, under: t.lamp, top: t.props, dst: t.out16 }, t.out16); enc.copyTextureToTexture({ texture: t.out16 }, { texture: t.lamp }, [this.w, this.h]); }
 
     // Lens and camera.
     let src = t.lamp; const D = this.blD, U = this.blU;

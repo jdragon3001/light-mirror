@@ -1,0 +1,13 @@
+// C4 for the lamps as they look (glass, cord, wax, flame): behind the head they must be hidden on at least 97% of the covered pixels, in front of it they must show.
+// tsx checks/c04_lamps.ts <gbuf folder>... [--sabotage]     Lens glow off, so only the lamp itself counts. Compared with the same light without a body.
+import path from 'node:path'; import { device, loadG, sources, readback, LightEngine, FILM } from '../tools/host.ts'; import { LOOKS, vary } from '../app/src/lights.ts';
+const bad = process.argv.includes('--sabotage'), dirs = process.argv.slice(2).filter(a => !a.startsWith('--')), d = await device(), src = sources(); let fails = 0;
+for (const dir of dirs) { const g = loadG(d, dir), { w, h } = g, F = g.meta.face, e = new LightEngine(d, src, w, h, { ...FILM, bloom: 0, roomDim: 0.35 }), f = (0.5 * h) / Math.tan(g.fovY / 2), head = [F.origin[0], F.origin[1], F.origin[2] - 0.07];
+  const shot = async (id: string, dz: number, body: boolean) => { const l = LOOKS.find(l => l.id === id)!, at = [head[0] + 0.02, head[1] + 0.02, head[2] + dz], lamps = l.make(at as any, 1, l.power, l.color ?? [1, 1, 1], head as any).slice(0, id === 'pair' ? 1 : 4); e.resetHistory(); const c = d.createCommandEncoder(); e.render(c, g.inputs, lamps, g.fovY, F, body ? l.body!(lamps, 1) : []); d.queue.submit([c.finish()]); return { px: new Float16Array((await readback(d, e.tex('lamp'))).buffer), at }; };
+  for (const [i, id] of ['orb', 'bulb', 'candle', 'neon', 'pair'].entries()) { vary(0.13 + i * 0.21); const res: number[] = [];
+    for (const dz of [bad ? 0.3 : -0.22, 0.3]) { const on = await shot(id, dz, true), off = await shot(id, dz, false), m = new Float32Array((await readback(d, e.tex('matte'))).buffer), z = -on.at[2], cx = w / 2 + (on.at[0] * f) / z, cy = h / 2 - (on.at[1] * f) / z, R = (0.03 * f) / z; let n = 0, seen = 0;
+      for (let y = Math.max(4, Math.ceil(cy - 2 * R)); y < Math.min(h - 4, cy + 2 * R); y++) for (let x = Math.max(4, Math.ceil(cx - R)); x < Math.min(w - 4, cx + R); x++) { const o = y * w + x, r = 4; if (Math.min(m[o], m[o - r], m[o + r], m[o - r * w], m[o + r * w]) < 0.98) continue; n++; let q = 0; for (let k = 0; k < 3; k++) q = Math.max(q, Math.abs(on.px[o * 4 + k] - off.px[o * 4 + k])); if (q > 0.02) seen++; }
+      res.push(n, (100 * seen) / Math.max(1, n)); }
+    const ok = res[0] > 500 && 100 - res[1] >= 97 && res[3] > 5; if (!ok) fails++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${path.basename(dir)} ${id}: behind the head ${(100 - res[1]).toFixed(1)}% of ${res[0]} covered pixels hide it (limit 97); in front it changes ${res[3].toFixed(0)}% of the same patch`); }
+}
+d.destroy(); process.exit(fails ? 1 : 0);

@@ -1,5 +1,5 @@
 import { LightEngine, LIVE, type Lamp } from '../../engine/engine.ts';
-import { SHADERS } from './shaders.ts'; import { LOOKS, kelvin } from './lights.ts'; import { buildUI, type UI } from './ui.ts'; import { Screen } from './view/screen.ts'; import { Orbit } from './view/orbit.ts';
+import { SHADERS } from './shaders.ts'; import { LOOKS, kelvin, vary } from './lights.ts'; import { buildUI, type UI } from './ui.ts'; import { Screen } from './view/screen.ts'; import { Orbit } from './view/orbit.ts';
 import type { BallKind, HandState, Hands, Perception, Seen, V3, World } from './types.ts';
 const q = new URLSearchParams(location.search), canvas = document.querySelector('canvas')!;
 const START: UI = { look: 'orb', bright: 0, warm: 0.12, room: 0.55, muted: false, space: false, compare: false };
@@ -7,12 +7,12 @@ const ui: UI = { ...START }; const orbit = new Orbit();
 let world: World | null = null, hands: Hands | null = null, sound: any = null, handStates: HandState[] = [];
 let orb: V3 = [0.26, 0.05, -0.5], goal: V3 = [...orb], auto = true, autoT = 0, head: V3 = [0, 0, -0.65], held: 'orb' | number | null = null, seen: Seen | null = null, holdZ = 0.5, colorTouched = false;
 const w = window as any; w.mirror = { ui, cam: () => structuredClone(orbit.now), state: () => ({ orb, goal, auto, head, held, frames, fps, seen: seen?.id, hands: handStates.length, lamps }) };
-let drawn: any[] = [], lamps: Lamp[] = [], frames = 0, fps = 0;
+vary(Math.random()); let drawn: any[] = [], lamps: Lamp[] = [], frames = 0, fps = 0;
 /** Colour slider: candle orange -> white -> blue sky -> violet -> pink. */
 function hue(x: number): V3 { if (x < 0.55) return kelvin(1700 + (x / 0.55) ** 2 * 4800); const s: V3[] = [kelvin(6500), [0.45, 0.85, 2.4], [1.3, 0.25, 3.6], [2.9, 0.25, 1.1]]; const k = ((x - 0.55) / 0.45) * 3, i = Math.min(2, Math.floor(k)), f = k - i; return s[i].map((v, j) => v * (1 - f) + s[i + 1][j] * f) as V3; }
 
 const act = { on(k: string, v?: any) {
-  if (k === 'look') { ui.look = v; const l = LOOKS.find(l => l.id === v)!; ui.room = l.room; colorTouched = false; }
+  if (k === 'look') { vary(Math.random()); ui.look = v; const l = LOOKS.find(l => l.id === v)!; ui.room = l.room; colorTouched = false; }
   else if (k === 'change' && v === 'warm') colorTouched = true;
   else if (k === 'ball') { if (world) { const s = Math.random() * 0.1 - 0.05; world.spawn(v as BallKind, [head[0] + (Math.random() < 0.5 ? -1 : 1) * 0.24 + s, head[1] + 0.12, Math.min(-0.35, head[2] + 0.12)]); } else view.note('The room is still being measured'); }
   else if (k === 'clear') world?.clear(); else if (k === 'space') { ui.space = !ui.space; } else if (k === 'mute') { ui.muted = !ui.muted; sound?.setMuted(ui.muted); }

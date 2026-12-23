@@ -29,8 +29,9 @@ fn lensGlow(uv: vec2f) -> vec3f {
   var o = g;
   for (var i = 0u; i < min(u32(F.nLights), 4u); i++) { let l = F.lights[i]; if (l.on < 0.5 || l.pos.z > -0.1) { continue; }
     let c = projUV(F, l.pos); if (any(c < vec2f(0)) || any(c > vec2f(1))) { continue; } let seen = smoothstep(4.0, 40.0, lum(textureSampleLevel(lamp, smp, c, 0).rgb)); if (seen <= 0.0) { continue; }
-    let v = (uv - c) / w; let a = atan2(v.y, v.x + 1e-9); o *= 1.0 + seen * smoothstep(0.02, 0.12, length(v)) * (0.13 * sin(3.0 * a + 0.7) + 0.08 * sin(7.0 * a + 2.1) + 0.05 * sin(17.0 * a));
-    if (length(v) < 0.22) { var s = vec3f(0); let j = 0.5 * ign(uv * F.full, 0.0); for (var i = -14; i <= 14; i++) { let t = f32(i) + j; s += textureSampleLevel(glow, smp, uv + d * t * 0.0075, 0).rgb * exp(-0.22 * abs(t)); } o += seen * 0.022 * s * smoothstep(0.22, 0.1, length(v)); }
+    let v = (uv - c) / w; let a = atan2(v.y, v.x + 1e-9); let turn = 5.0 * c.x + 3.0 * c.y; // other smears lie in the way when the lamp stands elsewhere
+    o *= 1.0 + seen * smoothstep(0.02, 0.12, length(v)) * (0.13 * sin(3.0 * a + 0.7 + turn) + 0.08 * sin(7.0 * a + 2.1 - 2.0 * turn) + 0.05 * sin(17.0 * a + 3.0 * turn));
+    if (length(v) < 0.22) { var s = vec3f(0); let j = 0.5 * ign(uv * F.full, 0.0); for (var i = -14; i <= 14; i++) { let t = f32(i) + j; s += textureSampleLevel(glow, smp, uv + d * t * 0.0075, 0).rgb * exp(-0.22 * abs(t)); } o += seen * 0.009 * s * smoothstep(0.22, 0.06, length(v)); }
     let q = length((uv - (vec2f(1.0) - c)) / w) / 0.022; o += seen * l.rgb * vec3f(0.25, 1.0, 0.75) * 0.035 * smoothstep(1.0, 0.55, q); }
   return o;
 }
