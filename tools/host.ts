@@ -1,7 +1,7 @@
 // Node host for the light engine (Dawn): loads G-buffer folders, renders, writes pictures.
 import { create, globals } from 'webgpu';
 import fs from 'node:fs'; import path from 'node:path'; import { execFileSync, spawnSync } from 'node:child_process';
-import { LightEngine, FILM, type Inputs, type Lamp, type Prop, type Settings } from '../engine/engine.ts';
+import { PIXELS } from '../engine/camera.ts'; import { LightEngine, FILM, type Inputs, type Lamp, type Prop, type Settings } from '../engine/engine.ts';
 import type { Sources } from '../engine/gpu.ts';
 Object.assign(globalThis, globals);
 export const ROOT = path.resolve(import.meta.dirname, '..');
@@ -63,8 +63,9 @@ export function loadG(d: GPUDevice, dir: string): Loaded {
     if (bn) { const j = (Math.min(bnh - 1, Math.floor((y + 0.5) * bnh / bh)) * bnw + Math.min(bnw - 1, Math.floor((x + 0.5) * bnw / bd))) * 3; n = [bn[j], bn[j + 1], bn[j + 2]]; }
     rg.set([n[0], n[1], n[2], bz[i]], i * 4);
   }
+  const seen = upload(d, w, h, 'rgba16float', toLinear(color.data)); PIXELS.set(seen, color);
   return { w, h, fovY: meta.fovY, meta, color, inputs: {
-    color: upload(d, w, h, 'rgba16float', toLinear(color.data)), depth: upload(d, dw, dh, 'r32float', depthA), normal: upload(d, nw, nh, 'rgba16float', rgb4(f32(path.join(dir, 'normal.f32')), 3)),
+    color: seen, depth: upload(d, dw, dh, 'r32float', depthA), normal: upload(d, nw, nh, 'rgba16float', rgb4(f32(path.join(dir, 'normal.f32')), 3)),
     alpha: upload(d, aw, ah, 'r32float', f32(path.join(dir, 'alpha.f32'))), parts0: upload(d, pw, ph, 'rgba8unorm', p0), parts1: upload(d, pw, ph, 'rgba8unorm', p1),
     roomColor: upload(d, roomC.w, roomC.h, 'rgba16float', toLinear(roomC.data)), roomGeo: upload(d, bd, bh, 'rgba16float', rg) } };
 }

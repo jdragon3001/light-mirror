@@ -5,7 +5,7 @@ struct Cam {
   ae: vec4f,      // exposure: strength, seconds since last frame, seconds to darken, seconds to brighten
   wb: vec4f,      // white balance: strength, seconds to adapt, share of light spread by the lens, 1 = no history (jump)
   grain: vec4f,   // number of tile layers in time, strength 0..1, 1 = clean-picture history usable, camera frame number
-  off: array<vec4f, 8>,  // tile offset x, y, weight, unused: one per past frame, newest first
+  off: array<vec4f, 8>,  // tile offset x, y, weight: one per past frame, newest first; w of the first = how hard the cleaner works, 1 = full
   sig: array<vec4f, 17>, // noise strength of Y, Cb, Cr at brightness i/16, w = share of the dark tile
   patch_: array<vec4f, 24>, // corners of the measuring patches, two per entry
 }

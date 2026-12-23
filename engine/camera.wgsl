@@ -55,9 +55,10 @@ fn lensGlow(uv: vec2f) -> vec3f {
   let gl = dot(LW, encode(C, k * (d0 * m + add * dp / d0)) - encode(C, k * (d0 * m + add * dn / d0))) / (2.0 * h) * min(lum(m), 1.0);
   let s0 = sigAt(C, c0.x); let s1 = sigAt(C, dot(LW, mid)); let have = g * s0.xyz; let want = s1.xyz;
   let changed = smoothstep(0.0005, 0.003, max(max(abs(e1.r - e0.r), abs(e1.g - e0.g)), abs(e1.b - e0.b)));
-  let left = gl * gl * s0.xyz * s0.xyz * 0.25 / (1.0 + q0.w / 8.0) + vec3f(2.6e-6, 0.0, 0.0); // 2.6e-6: rounding and dither to 8 bits
+  let even = 1.0 - smoothstep(0.7, 1.4, want.x * 255.0) * C.grain.y; // share of dither: grain above about one 8-bit step hides the steps by itself, and dither on top made it too fine; fainter grain would be rounded away without it
+  let left = gl * gl * s0.xyz * s0.xyz * mix(0.9, 0.25, smoothstep(0.3, 1.0, C.off[0].w)) / (1.0 + q0.w / 8.0) + vec3f(1.3e-6 * (1.0 + even * even), 0.0, 0.0); // rounding to 8 bits, and dither
   let more = sqrt(max(want * want - have * have - left, vec3f(0))) * grain(id.xy, s1.w);
   let less = (1.0 - min(want / max(have, vec3f(1e-6)), vec3f(1))) * g * (toYCC(e0) - c0);
-  let dither = ign(vec2f(id.xy), C.grain.w % 64.0) - 0.5;
+  let dither = (ign(vec2f(id.xy), C.grain.w % 64.0) - 0.5) * even;
   textureStore(outC, id.xy, vec4f(e1 + changed * (C.grain.y * toRGB(more - less) + dither / 255.0), 1));
 }

@@ -18,7 +18,7 @@ fn near(d: vec3f, s: vec3f, k: f32) -> f32 { let q = d / (s * k); let w = max(1.
 fn same(d: vec3f, s: vec3f, k: f32) -> f32 { let q = d / (s * k); return 1.0 - smoothstep(0.5, 1.0, dot(q, q)); } // as near(), but certain until half way
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let sz = textureDimensions(outL); if (any(id.xy >= sz)) { return; }
-  let p = vec2i(id.xy); let raw = textureLoad(color, p, 0).rgb; let c = toYCC(linToSrgb(raw)); let s = max(sigAt(C, c.x).xyz, vec3f(0.0012));
+  let p = vec2i(id.xy); let raw = textureLoad(color, p, 0).rgb; let c = toYCC(linToSrgb(raw)); let s = max(sigAt(C, c.x).xyz * C.off[0].w, vec3f(0.0012));
   var a = c; var w = 1.0;
   for (var i = 0; i < 20; i++) { // golden-angle disc, wide enough to cross chroma blotches
     let r = 0.9 + 0.36 * f32(i); let t = 2.39996 * f32(i) + 0.6;
