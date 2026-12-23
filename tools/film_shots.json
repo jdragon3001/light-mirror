@@ -1,0 +1,5 @@
+[
+ { "gbuf": "e84e", "args": ["--path", "still", "--room", "1", "--bright", "-20"], "text": "A webcam. Nothing added." },
+ { "gbuf": "e84e", "args": ["--path", "orbit", "--room", "0.35"], "text": "One lamp that is not there." },
+ { "gbuf": "bald", "args": ["--frames", "120", "--path", "orbit", "--room", "0.25"], "text": "It goes round the head, and behind it." }
+]
