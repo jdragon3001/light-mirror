@@ -5,7 +5,7 @@
  {"gbuf": "bald", "args": ["--frames", "120", "--path", "still", "--look", "candle", "--room", "0.12"], "text": "A candle."},
  {"gbuf": "p16", "args": ["--frames", "150", "--path", "orbit", "--look", "bulb", "--room", "0.25"], "text": "Different people, different rooms."},
  {"gbuf": "locs", "args": ["--frames", "105", "--path", "orbit", "--look", "orb", "--room", "0.3"], "text": "An orb of light."},
- {"gbuf": "p23", "args": ["--frames", "150", "--path", "still", "--look", "storm", "--room", "0.18"], "text": "A storm outside."},
- {"gbuf": "bald", "args": ["--frames", "150", "--path", "still", "--look", "bulb", "--room", "0.3", "--balls", "steel@0.3:-0.2:0.2,rubber@0.9:0.12:0.3,glass@2.2:-0.12:0.25"], "text": "Things that fall, bounce and break."},
+ {"gbuf": "p23", "args": ["--frames", "150", "--path", "still", "--look", "storm", "--room", "0.18"], "text": "A storm outside.", "cut": [0.6, 2.4]},
+ {"gbuf": "bald", "args": ["--frames", "105", "--path", "still", "--look", "bulb", "--room", "0.3", "--balls", "rubber@0.1:0.12:0.3,pingpong@0.8:0.1:0.28,rubber@1.6:0.11:0.32"], "text": "A ball, in the same light."},
  {"gbuf": "p16", "args": ["--frames", "120", "--path", "pass", "--look", "bulb", "--room", "0.3"], "text": "Before, and after.", "split": true}
 ]
