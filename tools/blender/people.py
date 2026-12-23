@@ -1,4 +1,4 @@
-"""Subjects: two scans (Digital Emily 2, Lee Perry-Smith) and MakeHuman (MPFB2) people, with strand hair, eyes, clothes.
+"""Subjects: one scan (Digital Emily 2) and MakeHuman (MPFB2) people, with strand hair, eyes, clothes.
 Each build returns {'eyes': world mid-eye point, 'films': [cornea/wet objects], 'lenses': [...], 'fuzz': [...]}.
 The add-on lives in an isolated profile: run Blender with BLENDER_USER_RESOURCES=out/bl/user."""
 import bpy, os, math, json, numpy as np, random
@@ -157,14 +157,15 @@ EYE = Vector((0, .62, 1.115))
 CAM = Vector((0, 0, 1.04))
 
 # ---------- subjects
-def emily(tone='fair', eye=EYE, hair='wWavy', garment='toigo_fisherman_sweater/toigo_fisherman_sweater.mhclo', cloth=('knitted_fleece', 5.0, (.33, .05, .045)), melanin=.72, red=.45, iris=(.085, .092, .06), key=None, glasses=False, warp=None):
+def emily(eye=EYE, hair='wWavy', garment='toigo_fisherman_sweater/toigo_fisherman_sweater.mhclo', cloth=('knitted_fleece', 5.0, (.33, .05, .045)), melanin=.72, red=.45, iris=(.10, .13, .07), key=None):
+    # a scan of a real person: her face and skin colour stay as captured (lead's rule); hair, eyes and clothes are added
     before = set(bpy.data.objects); bpy.ops.wm.obj_import(filepath=SRC + '/emily/obj/x/Emily_2_1.obj', use_split_objects=True, use_split_groups=True); O = {o.name: o for o in bpy.data.objects if o not in before}
     c = [Vector((-3.631, -2.45, 9.014)), Vector((2.363, -2.03, 9.288))]; mid = (c[0] + c[1]) / 2
-    M = Matrix.Translation(eye) @ Matrix.Rotation(math.radians(-4.0), 4, 'Z') @ Matrix.Rotation(math.radians(2.6 - .8), 4, 'Y') @ Matrix.Diagonal((.01 * (warp or 1), .01, .01, 1)) @ Matrix.Translation(-mid)
+    M = Matrix.Translation(eye) @ Matrix.Rotation(math.radians(-4.0), 4, 'Z') @ Matrix.Rotation(math.radians(2.6 - .8), 4, 'Y') @ Matrix.Diagonal((.01, .01, .01, 1)) @ Matrix.Translation(-mid)
     for o in O.values(): o.data.transform(o.matrix_world); o.matrix_world = Matrix(); o.data.transform(M); o.data.update()
     head = O['Emily_head']; [bpy.data.objects.remove(O[k]) for k in list(O) if k.startswith('Eye_Inner') or k.startswith('Eye_Outter')]; eyes = [eyeball(M @ q, .0163, CAM, iris, .0066) for q in c]
-    alb = CACHE + '/emily_albedo.exr'; T = dict(fair=dict(), olive=dict(gamma=1.12, tint=(.80, .72, .62)), deep=dict(gamma=1.25, tint=(.40, .285, .215)))[tone]
-    setmat(head, skin('skin_' + tone, alb, bump_img=CACHE + '/emily_pores.png', bump_mm=.55, pores=.6, lips=CACHE + '/emily_lips.png', rough=(.50, .30) if tone != 'deep' else (.44, .27), lobe=.25, radius=dict(fair=(1, .30, .16), olive=(.9, .27, .14), deep=(.75, .22, .11))[tone], **T)); subdiv(head, 2)
+    alb = CACHE + '/emily_albedo.exr'
+    setmat(head, skin('skin_emily', alb, bump_img=CACHE + '/emily_pores.png', bump_mm=.55, pores=.6, lips=CACHE + '/emily_lips.png', rough=(.50, .30), lobe=.25)); subdiv(head, 2)
     setmat(O['Eye_Lashes'], hair_mat('lash', .97, .1, .3)); setmat(O['Eye_Plica'], film_mat())
     B, G, info = mh_human(dict(gender=0.0, age=.5, weight=.45, muscle=.5), garment); e = (info['l'][0] + info['r'][0]) / 2; xform([B, G], Matrix.Translation(Vector(eye) + Vector((0, .012, .0)) - Vector(e))); bpy.data.objects.remove(B); trim(G, lambda V: V[:, 2] > .60)
     dress(G, fabric('cloth', cloth[0], cloth[1], cloth[2])); bpy.context.view_layer.update(); gf = freeze(G); body = bvh([head, gf]); bpy.data.objects.remove(gf)
@@ -178,7 +179,7 @@ def emily(tone='fair', eye=EYE, hair='wWavy', garment='toigo_fisherman_sweater/t
         col = tex_lookup(alb, uv); lum = col @ [.2126, .7152, .0722]; return (lum < .11) & (p[:, 2] > E[2] - .10)
     x = V[(V[:, 2] > E[2] + .02)]; ex = (x.max(0) - x.min(0)) / 2; cen = (x.max(0) + x.min(0)) / 2; cen[2] = top - .115
     H = yuksel(hair, head, cen, (ex[0] * .97, ex[1] * .97, .115), ok, body, key=key or 'emily_' + hair, melanin=melanin, red=red)
-    fz = fuzz(head, 45000, body, (V[:, 2] > E[2] - .16).astype(float) * (V[:, 1] < E[1] + .12), col=.25 if tone == 'fair' else .7)
+    fz = fuzz(head, 45000, body, (V[:, 2] > E[2] - .16).astype(float) * (V[:, 1] < E[1] + .12), col=.25)
     return dict(eyes=eye, films=[e_[1] for e_ in eyes] + [O['Eye_Plica']], lenses=[], fuzz=[fz], skin=[head], centre=Vector((0, eye[1] + .075, eye[2])))
 
 def near(o, pts, r=.0006):
@@ -210,7 +211,7 @@ def beard(head, E, lip, tree, mat, n=26000, length=.012, seed=4, curl=.25, low=.
     return grow(head, n * 2, zone, length, lambda p, nn: np.stack([(p[:, 0] - E[0]) * 3, -.05 + 0 * p[:, 0], -1 + 0 * p[:, 0]], 1), tree, seed, 8, curl=curl, curl_n=1.5, lift=.38, radius=5e-5, name='beard', mat=mat, gap=.0004, allow=ok)
 def crop(p, nn, E): return np.stack([(p[:, 0] - E[0]) * 6, .7 + 0 * p[:, 0], -.25 - 1.2 * (p[:, 2] < E[2] + .055)], 1)
 
-def mh(key, macro, garment, cloth, skin_png, hair, eye=EYE, iris=(.10, .045, .02), targets={}, beard_=None, spectacles=False, tint=(1, 1, 1), gamma=1.0, rough=(.50, .30), radius=(1, .3, .16), brow=(.95, .2), yaw=0.0):
+def mh(key, macro, garment, cloth, skin_png, hair, eye=EYE, iris=(.10, .045, .02), targets={}, beard_=None, spectacles=False, tint=(1, 1, 1), gamma=1.0, rough=(.58, .38), radius=(1, .3, .16), brow=(.95, .2), yaw=0.0):
     B, G, info = mh_human(macro, garment, targets); V = world_verts(B); g = info['groups']; pts = {k: V[g[k]] for k in g}; e = (info['l'][0] + info['r'][0]) / 2; ez = e[2]
     body = np.zeros(len(V), bool); body[g['body']] = True; trim(B, lambda V_: body & (V_[:, 2] > ez - .55)); M = Matrix.Translation(eye) @ Matrix.Rotation(math.radians(yaw), 4, 'Z') @ Matrix.Translation(-Vector(e)); xform([B, G], M); mv = lambda a: (np.asarray(a).reshape(-1, 3) @ np.array(M)[:3, :3].T + np.array(M)[:3, 3])
     sc, lp = near(B, mv(pts['scalp'])), near(B, mv(pts['lips'])); trim(G, lambda V_: V_[:, 2] > .58); dress(G, fabric('cloth_' + key, *cloth[:3])); bpy.context.view_layer.update(); gf = freeze(G); gt = bvh([gf]); inn = 0
@@ -220,30 +221,24 @@ def mh(key, macro, garment, cloth, skin_png, hair, eye=EYE, iris=(.10, .045, .02
         if h[0] is not None and v.co.z < eye[2] - .12: n = Vector(vn[v.index]); v.co -= n * .007
     B.data.update(); bpy.context.view_layer.update(); tree = bvh([B, gf]); bpy.data.objects.remove(gf); E = np.array(eye); eyes = [eyeball(mv(info[s_][0])[0], info[s_][1], CAM, iris) for s_ in 'lr']
     # lip mask as a vertex-painted attribute would need another shader path; the lips group gets its own material slot instead
-    a = dict(bump_img=None, pores=1.0, tint=tint, gamma=gamma, radius=radius); setmat(B, skin('skin_' + key, skin_png, rough=rough, **a)); B.data.materials.append(skin('lips_' + key, skin_png, part='lips', rough=(rough[0] - .1, rough[1] - .06), **a))
+    a = dict(bump_img=skin_png, bump_mm=.5, lobe=.14, spec=.42, pores=1.3, tint=tint, gamma=gamma, radius=radius); setmat(B, skin('skin_' + key, skin_png, rough=rough, **a)); B.data.materials.append(skin('lips_' + key, skin_png, part='lips', rough=(rough[0] - .1, rough[1] - .06), **a))
     for p in B.data.polygons: p.material_index = int(all(lp[i] for i in p.vertices))
     bm = hair_mat('brow_' + key, brow[0], brow[1], .3); brows(B, E, [mv(info[s_][0])[0] for s_ in 'lr'], tree, bm); V = world_verts(B); face = ((V[:, 2] > E[2] - .15) & (V[:, 1] < E[1] + .11)) + 0.
     kind = hair[0]
     if kind == 'yuksel':
         S_ = V[sc > 0]; lo, hi = S_.min(0), S_.max(0); c = (lo + hi) / 2; c[2] = hi[2] - .115; from mathutils.kdtree import KDTree; kd = KDTree(len(V)); [kd.insert(v, i) for i, v in enumerate(V)]; kd.balance()
         yuksel(hair[1], B, c, ((hi[0] - lo[0]) / 2 * .97, (hi[1] - lo[1]) / 2 * .97, .115), lambda p, hb: np.array([sc[kd.find(q)[1]] > 0 for q in p]), tree, key=key, melanin=hair[2], red=hair[3])
-    elif kind == 'afro': grow(B, hair[4], sc, hair[1], lambda p, nn: np.cross(nn, [0, 0, 1.]) + .01, tree, 7, 13, curl=1.3, curl_n=hair[1] * 160, lift=.8, radius=4.5e-5, name='hair', mat=hair_mat('hair_' + key, hair[2], hair[3], .35), jitter=.5)
+    elif kind == 'afro': grow(B, hair[4], sc, hair[1], lambda p, nn: np.cross(nn, [0, 0, 1.]) + .01, tree, 7, 13, curl=1.6, curl_n=hair[1] * 260, lift=.92, radius=4.5e-5, name='hair', mat=hair_mat('hair_' + key, hair[2], hair[3], .6), jitter=.9, gap=.0002)
     elif kind == 'crop': grow(B, hair[4], sc, lambda p: hair[1] * (.45 + .55 * np.clip((p[:, 2] - E[2] - .03) / .06, 0, 1)), lambda p, nn: crop(p, nn, E), tree, 7, 9, lift=.42, droop=.05, name='hair', mat=hair_mat('hair_' + key, hair[2], hair[3], .3), radius=5e-5)
     if beard_: beard(B, E, V[lp > 0], tree, hair_mat('beard_' + key, *beard_[1:3], .35), length=beard_[0], n=beard_[3])
     subdiv(B, 2); fz = fuzz(B, 45000, tree, face); lens = glasses(eye) if spectacles else []
     return dict(eyes=eye, films=[q[1] for q in eyes], lenses=lens, fuzz=[fz], skin=[B], centre=Vector((0, eye[1] + .08, eye[2])))
 
-def lee(eye=EYE, tint=(1, 1, 1), gamma=1.0):
-    """Eyes are closed in this scan."""
-    before = set(bpy.data.objects); bpy.ops.import_scene.gltf(filepath=SRC + '/lee/LeePerrySmith.glb'); new = [o for o in bpy.data.objects if o not in before]; h = next(o for o in new if o.type == 'MESH'); h.data.transform(h.matrix_world); h.parent = None; h.matrix_world = Matrix(); [bpy.data.objects.remove(o) for o in new if o != h]
-    for d in h.data.uv_layers[0].data: d.uv[1] = 1 - d.uv[1]
-    V = world_verts(h); return h, V
 P1 = MH + '/skins01_cc0/x/skins/'; P2 = MH + '/skins02_cc0/x/skins/'; SW = 'toigo_fisherman_sweater/toigo_fisherman_sweater.mhclo'; PO = 'namuhekam_male_polo_shirt/namuhekam_male_polo_shirt.mhclo'
 SUBJECTS = {
     'emily_fair': lambda: emily(),
-    'emily_deep': lambda: emily('deep', hair='wCurly', cloth=('rough_linen', 5.0, (.55, .42, .16)), melanin=.97, red=.15, iris=(.07, .03, .014), warp=1.03),
-    'man_deep_beard': lambda: mh('man_deep_beard', dict(gender=1.0, age=.55, muscle=.62, weight=.5, race=dict(african=1)), PO, ('waffle_pique_cotton', 5.0, (.62, .62, .60)), P2 + 'mindfront_skin_male_african_middleage/skin_male_african_middleage.png', ('afro', .010, .98, .1, 60000), beard_=(.011, .98, .1, 30000), rough=(.44, .27), radius=(.75, .22, .11), iris=(.05, .022, .012)),
+    'man_deep_beard': lambda: mh('man_deep_beard', dict(gender=1.0, age=.55, muscle=.62, weight=.5, race=dict(african=1)), PO, ('waffle_pique_cotton', 14.0, (.62, .62, .60)), P2 + 'mindfront_skin_male_african_middleage/skin_male_african_middleage.png', ('afro', .010, .98, .1, 60000), beard_=(.011, .98, .1, 30000), rough=(.55, .36), radius=(.75, .22, .11), iris=(.05, .022, .012)),
     'woman_glasses': lambda: mh('woman_glasses', dict(gender=0.0, age=.52, muscle=.5, weight=.5, race=dict(asian=1)), SW, ('jersey_melange', 5.0, (.05, .09, .17)), P1 + 'onlytheghosts_young_eurasian_female/young_eurasian_female_diffuse.png', ('yuksel', 'wStraight', .97, .12), spectacles=True),
-    'old_man_grey': lambda: mh('old_man_grey', dict(gender=1.0, age=.88, muscle=.42, weight=.56, race=dict(caucasian=1)), SW, ('wool_boucle', 4.0, (.10, .12, .09)), P2 + 'onlytheghosts_old_eurasian_male/old_eurasian_male_diffuse.png', ('crop', .032, .12, .2, 42000), beard_=(.006, .10, .2, 14000), brow=(.3, .2), iris=(.10, .16, .22)),
-    'woman_brown': lambda: mh('woman_brown', dict(gender=0.0, age=.55, muscle=.5, weight=.56, race=dict(caucasian=.6, african=.2, asian=.2)), SW, ('ribbed_corduroy', 4.0, (.04, .20, .19)), P1 + 'cutoff3d_indian_female_skin/indian_skin2e.png', ('yuksel', 'wWavy', .96, .2), gamma=1.15, tint=(.85, .78, .70), yaw=14, radius=(.85, .25, .13)),
+    'old_man_grey': lambda: mh('old_man_grey', dict(gender=1.0, age=.88, muscle=.42, weight=.56, race=dict(caucasian=1)), SW, ('wool_boucle', 7.0, (.10, .12, .09)), P2 + 'onlytheghosts_old_eurasian_male/old_eurasian_male_diffuse.png', ('crop', .032, .12, .2, 42000), beard_=(.006, .10, .2, 14000), brow=(.3, .2), iris=(.10, .16, .22)),
+    'woman_brown': lambda: mh('woman_brown', dict(gender=0.0, age=.55, muscle=.5, weight=.56, race=dict(caucasian=.6, african=.2, asian=.2)), SW, ('ribbed_corduroy', 8.0, (.04, .20, .19)), P1 + 'cutoff3d_indian_female_skin/indian_skin2e.png', ('yuksel', 'wWavy', .96, .2), gamma=1.15, tint=(.85, .78, .70), yaw=14, radius=(.85, .25, .13)),
 }
