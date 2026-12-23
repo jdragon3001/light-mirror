@@ -17,7 +17,7 @@ const ff = spawn('ffmpeg', ['-v', 'quiet', '-i', clip, '-fps_mode', 'passthrough
 let n = 0, buf: Buffer[] = [], got = 0, worst = 0; const size = w * h * 4, cpu: number[] = [];
 const rgb = (a: Uint8Array) => { const r = Buffer.alloc((a.length / 4) * 3); for (let i = 0, j = 0; i < a.length; i += 4) { r[j++] = a[i]; r[j++] = a[i + 1]; r[j++] = a[i + 2]; } return r; };
 async function step(px: Uint8Array) {
-  if (n === learn) { await cam.measured(); fs.writeFileSync(out + '.json', JSON.stringify({ w, h, sigma: cam.profile.sigma, rho: cam.profile.rho, sessions: cam.meter.sessions, measured: cam.profile.measured })); (cam as any).look = () => {}; }
+  if (n === learn) { await cam.measured(); fs.writeFileSync(out + '.json', JSON.stringify({ w, h, sigma: cam.profile.sigma, rho: cam.profile.rho, sessions: cam.sessions, measured: cam.profile.measured })); (cam as any).look = () => {}; }
   const color = upload(d, w, h, 'rgba16float', toLinear(px)), e = d.createCommandEncoder(); const t0 = performance.now(); const I = cam.begin(e, { color, roomColor: color } as any); cpu.push(performance.now() - t0);
   g.run(e, 'testlight', 'main', { clean: I.clean!, outL: lamp, outM: mul, m: M }, lamp); cam.finish(e, { F, lamp, mul, glow: black, small: black, out: o }); d.queue.submit([e.finish()]);
   if (n >= learn || mode === 'same') { const r = await readback(d, o); if (mode === 'same') for (let i = 0; i < r.length; i++) worst = Math.max(worst, Math.abs(r[i] - px[i])); if (n >= learn) { fs.writeSync(fd, rgb(r)); fs.writeSync(fo, rgb(px)); } } else { await d.queue.onSubmittedWorkDone(); await new Promise(r => setTimeout(r)); }
