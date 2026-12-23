@@ -1,22 +1,33 @@
-// C10: pores, hair and weave stay as sharp after relighting. How much of the picture's own fine contrast survives, tile by tile.
-// tsx checks/c10_detail.ts [gbuf folder]... [--sabotage]   (sabotage: the lit picture is softened by one pixel, so it must fail)
-import fs from 'node:fs'; import path from 'node:path'; import { device, loadG, sources, readback, LightEngine, FILM, ROOT } from '../tools/host.ts'; import { kelvin } from '../app/src/lights.ts';
+// C10: pores, hair and weave stay as sharp after relighting. How much of the picture's own fine contrast survives, tile by tile. Limit 3%.
+// tsx checks/c10_detail.ts [gbuf folder]... [--sabotage]   (sabotage: the lit picture is softened by one pixel, so it must fail; every run also works that number out and fails if it would pass)
+// Same glare on both sides: a lamp near the picture lays a haze of light over the face, in a real lens too. An exact Blender picture (no engine) "loses" 17 to 29% that way in 7 of 8 lamp
+// places, and 2 to 11% when the untouched picture gets the same haze first (research/skin-harness/glare_truth.py, one invented person, about 30 tiles a lamp). So the untouched picture
+// gets the haze here as well: how much is read from two renders, glare on and off, blurred so that no lost detail can hide in it, and never more than a quarter of the light.
+import fs from 'node:fs'; import path from 'node:path'; import { device, loadG, sources, readback, LightEngine, FILM, ROOT } from '../tools/host.ts'; import { decode, encode } from '../engine/camera.ts'; import { kelvin } from '../app/src/lights.ts';
 const bad = process.argv.includes('--sabotage'); let dirs = process.argv.slice(2).filter(a => !a.startsWith('--')); if (!dirs.length) dirs = fs.readdirSync(path.join(ROOT, 'data/gbuf')).filter(f => !['synth', 'sample'].includes(f)).map(f => path.join(ROOT, 'data/gbuf', f)).filter(f => fs.existsSync(path.join(f, 'meta.json')));
 const lin = Float32Array.from({ length: 256 }, (_, i) => { const x = i / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
 const lum = (b: Uint8Array, n: number) => { const o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = 0.2126 * lin[b[i * 4]] + 0.7152 * lin[b[i * 4 + 1]] + 0.0722 * lin[b[i * 4 + 2]] + 1e-4; return o; };
 const box = (a: Float32Array, w: number, h: number, r: number) => { const t = new Float32Array(a.length), o = new Float32Array(a.length); for (let y = 0; y < h; y++) { let s = 0; for (let x = -r; x < w; x++) { s += a[y * w + Math.min(w - 1, x + r)] - (x > 0 ? a[y * w + Math.max(0, x - r - 1)] : 0); if (x === -r) s = a[y * w] * (r + 1); if (x < 0) continue; let q = 0, c = 0; for (let k = -r; k <= r; k++) { const xx = x + k; if (xx >= 0 && xx < w) { q += a[y * w + xx]; c++; } } t[y * w + x] = q / c; } } for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let q = 0, c = 0; for (let k = -r; k <= r; k++) { const yy = y + k; if (yy >= 0 && yy < h) { q += t[yy * w + x]; c++; } } o[y * w + x] = q / c; } return o; };
+const D = Float32Array.from({ length: 256 }, (_, i) => decode(i / 255)), light = (b: Uint8Array, n: number, k: number) => Float32Array.from({ length: n }, (_, i) => (0.2126 * D[b[i * 4]] + 0.7152 * D[b[i * 4 + 1]] + 0.0722 * D[b[i * 4 + 2]]) / k + 1e-5);
+const E = Float32Array.from({ length: 4097 }, (_, i) => { const e = encode((i / 4096) * 2); return e <= 0.04045 ? e / 12.92 : ((e + 0.055) / 1.055) ** 2.4; }), curve = (L: number) => { const x = Math.min(4095.99, Math.max(0, L) * 2048), i = x | 0; return E[i] + (E[i + 1] - E[i]) * (x - i); };
 const d = await device(), src = sources(); let fails = 0;
 for (const dir of dirs) {
-  const g = loadG(d, dir), { w, h } = g, n = w * h, e = new LightEngine(d, src, w, h, { ...FILM }); e.s.roomDim = 0.35; const o = g.meta.face?.origin ?? [0, 0, -0.6];
+  const g = loadG(d, dir), { w, h } = g, n = w * h, o = g.meta.face?.origin ?? [0, 0, -0.6]; const es = [true, false].map(glare => { const e = new LightEngine(d, src, w, h, { ...FILM }); e.s.roomDim = 0.35; if (!glare) e.s.bloom = 0; return e; });
   const af = fs.readFileSync(path.join(dir, 'alpha.f32')), alpha = new Float32Array(af.buffer.slice(af.byteOffset, af.byteOffset + af.byteLength)), [aw, ah] = g.meta.maps?.alpha ?? [w, h];
-  const before = lum(g.color.data, n), bs = box(before, w, h, 2), slopes: number[] = [];
+  const before = lum(g.color.data, n), L0 = light(g.color.data, n, 1), L0s = box(L0, w, h, 2), all = { fair: [] as number[], raw: [] as number[], soft: [] as number[] }, per: string[] = [], haze: string[] = [];
+  const T = 24, slopes = (ref: Float32Array, out: Float32Array) => { const bs = box(ref, w, h, 2), as = box(out, w, h, 2), r: number[] = [];
+    for (let ty = 0; ty + T <= h; ty += T) for (let tx = 0; tx + T <= w; tx += T) { let xy = 0, xx = 0, yy = 0, ok = true, m = 0; for (let j = 0; j < T && ok; j++) for (let i = 0; i < T; i++) { const p = (ty + j) * w + tx + i, a = alpha[((ty + j) * ah / h | 0) * aw + ((tx + i) * aw / w | 0)]; if (a < 0.98 || as[p] > 0.6 || as[p] < 0.004 || bs[p] > 0.8 || bs[p] < 0.004) { ok = false; break; } const u = ref[p] / bs[p] - 1, v = out[p] / as[p] - 1; xy += u * v; xx += u * u; yy += v * v; m++; }
+      if (ok && Math.sqrt(xx / m) > 0.012 && xy / Math.sqrt(xx * yy) > 0.5) r.push(xy / xx); } return r; };
+  const loss = (r: number[], q = 0.5) => 100 * (1 - ([...r].sort((a, b) => a - b)[Math.floor(r.length * q)] ?? 0));
   for (const [x, y, z] of [[0.25, 0.05, 0.15], [-0.25, 0.05, 0.15], [0, 0.05, 0.3]]) {
-    e.resetHistory(); for (let i = 0; i < 6; i++) { const q = d.createCommandEncoder(); e.render(q, g.inputs, [{ pos: [o[0] + x, o[1] + y, Math.min(-0.12, o[2] + z)], radius: 0.035, rgb: kelvin(3500).map(v => v * 0.35) as any }], g.fovY, g.meta.face); d.queue.submit([q.finish()]); }
-    let after = lum(await readback(d, e.output), n); if (bad) after = box(after, w, h, 1); const as = box(after, w, h, 2), T = 24;
-    for (let ty = 0; ty + T <= h; ty += T) for (let tx = 0; tx + T <= w; tx += T) { let xy = 0, xx = 0, yy = 0, ok = true, m = 0; for (let j = 0; j < T && ok; j++) for (let i = 0; i < T; i++) { const p = (ty + j) * w + tx + i, a = alpha[((ty + j) * ah / h | 0) * aw + ((tx + i) * aw / w | 0)]; if (a < 0.98 || as[p] > 0.6 || as[p] < 0.004 || bs[p] > 0.8 || bs[p] < 0.004) { ok = false; break; } const u = before[p] / bs[p] - 1, v = after[p] / as[p] - 1; xy += u * v; xx += u * u; yy += v * v; m++; }
-      if (ok && Math.sqrt(xx / m) > 0.012 && xy / Math.sqrt(xx * yy) > 0.5) slopes.push(xy / xx); }
-  }
-  slopes.sort((a, b) => a - b); const mid = slopes[slopes.length >> 1] ?? 0, loss = 100 * (1 - mid), ok = slopes.length > 60 && loss < 3; if (!ok) fails++;
-  console.log(`${ok ? 'ok  ' : 'FAIL'} ${path.basename(dir)}: middle detail loss ${loss.toFixed(1)}% over ${slopes.length} tiles in 3 lamp places (limit 3%; the worst tenth lose ${(100 * (1 - (slopes[Math.floor(slopes.length * 0.1)] ?? 0))).toFixed(0)}%, the best tenth ${(100 * (1 - (slopes[Math.floor(slopes.length * 0.9)] ?? 0))).toFixed(0)}%)`);
+    const px: Uint8Array[] = [], k: number[] = [];
+    for (const e of es) { e.resetHistory(); for (let i = 0; i < 2; i++) { const q = d.createCommandEncoder(); e.render(q, g.inputs, [{ pos: [o[0] + x, o[1] + y, Math.min(-0.12, o[2] + z)], radius: 0.035, rgb: kelvin(3500).map(v => v * 0.35) as any }], g.fovY, g.meta.face); d.queue.submit([q.finish()]); }
+      px.push(await readback(d, e.output)); k.push(2 ** new Float32Array((await readback(d, e.camera!.exposure)).buffer)[3]); }
+    const hazy = box(light(px[0], n, k[0]), w, h, 2), clear = box(light(px[1], n, k[1]), w, h, 2), ref = new Float32Array(n), seen: number[] = [];
+    for (let i = 0; i < n; i++) { const v = Math.min(0.25, Math.max(0, 1 - clear[i] / hazy[i])); ref[i] = curve(L0[i] + (L0s[i] * v) / (1 - v)) + 1e-4; if (i % 97 === 0 && alpha[(((i / w) | 0) * ah / h | 0) * aw + ((i % w) * aw / w | 0)] > 0.98) seen.push(v); }
+    let after = lum(px[0], n); const soft = box(after, w, h, 1); if (bad) after = soft; const f = slopes(ref, after); all.fair.push(...f); all.raw.push(...slopes(before, after)); all.soft.push(...slopes(ref, soft)); per.push(loss(f).toFixed(1)); haze.push((100 * (seen.sort((a, b) => a - b)[seen.length >> 1] ?? 0)).toFixed(0)); }
+  for (const e of es) { for (const t of Object.values((e as any).t) as GPUTexture[]) t.destroy(); e.camera?.destroy(); }
+  const l = loss(all.fair), s = loss(all.soft), ok = all.fair.length > 60 && l < 3 && s >= 3; if (!ok) fails++;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${path.basename(dir)}: middle detail loss ${l.toFixed(1)}% over ${all.fair.length} tiles (limit 3%), with the lamp's lens glare put on the untouched picture too. By lamp, right, left, front: ${per.join(', ')}%; glare is ${haze.join(', ')}% of the light on the person. Worst tenth of tiles ${loss(all.fair, 0.1).toFixed(0)}%, best tenth ${loss(all.fair, 0.9).toFixed(0)}%. Against the picture without glare, the old way: ${loss(all.raw).toFixed(1)}%. Softened by one pixel it would lose ${s.toFixed(1)}%${s < 3 ? ', which passes: the check is blind here' : ''}`);
 }
 d.destroy(); process.exit(fails || !dirs.length ? 1 : 0);

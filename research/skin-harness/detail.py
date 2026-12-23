@@ -45,3 +45,10 @@ for n in names:
         for t in ('s_marks', 's_marks_grain'):
             c = load(f'{n}.{t}.color')[..., :3] / 255
             for k in range(2): ok, U, V, o = judge(t, k, colr=c); print(f'made-up picture {t} L{k} n{ok.sum()}: the check says {med(slope(U[ok], V[ok]))}; against the known marks {med(slope(Ut[ok], V[ok]))} (picture itself {med(slope(Ut[ok], U[ok]))})')
+    # Marks alone: they are paint of known strength, laid on without regard to the face, so old shadows cannot count as lost detail. 0 = all of the paint came through the relighting.
+    if glob.glob(f'{D}/{n}.s_marks.color*'):
+        plain = dec(np.clip(rgb(load(f'{n}.full.L0.cam.histA')[..., :3]), 0, 1)) @ W3 + 1e-4; Um = tiles(rel(dec(load(f'{n}.s_marks.color')[..., :3] / 255) @ W3 + 1e-4) - rel(plain))
+        for t in ('s_marks', 's_marks_grain'):
+            for k in range(2):
+                ok, U, V, o = judge(t, k, colr=load(f'{n}.{t}.color')[..., :3] / 255); A = tiles(rel(load(f'{n}.{t}.L{k}.albP')[..., :3] @ W3 + 1e-4)); m = ok & (part == 1); base_ = (U[m] * Um[m]).sum() / (Um[m] ** 2).sum()
+                q = lambda X: 100 * (1 - (X[m] * Um[m]).sum() / (Um[m] ** 2).sum() / base_); print(f'marks alone {t} L{k} skin n{m.sum()}: lost in the output {q(V):.1f}%, in albedo (1/1.35 expected from the camera curve) {q(A * 1.35):.1f}%')

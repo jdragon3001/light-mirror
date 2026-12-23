@@ -1,5 +1,5 @@
 // Writes every stage of a relit picture to disk, so losses and flicker can be split by place, stage and lamp without rendering again (read by detail.py and flicker.py).
-// tsx research/skin-harness/dump.ts still <out> <gbuf dir>... [--synth] | clip <out> <video gbuf dir> [frames]
+// tsx research/skin-harness/dump.ts still <out> <gbuf dir>... [--synth] | clip <out> <video gbuf dir> [frames] [runs]
 import fs from 'node:fs'; import path from 'node:path'; // LM_ROOT, or a file out/diag/USE_BASE, times another copy of the engine (out/diag/base), so before and after can be compared while the tree changes.
 const root = path.resolve(process.env.LM_ROOT ?? (fs.existsSync('out/diag/USE_BASE') ? 'out/diag/base' : '.')); const { device, loadG, sources, readback, upload, toLinear, LightEngine, FILM } = await import(root + '/tools/host.ts') as typeof import('../../tools/host.ts'); type LightEngine = InstanceType<typeof LightEngine>; const { grainTile } = await import(root + '/engine/camera.ts') as typeof import('../../engine/camera.ts'); const { kelvin } = await import(root + '/app/src/lights.ts') as typeof import('../../app/src/lights.ts'); console.log('engine from', root);
 const [mode, out, ...rest] = process.argv.slice(2), dirs = rest.filter(a => !a.startsWith('--')), synth = rest.includes('--synth'); fs.mkdirSync(out, { recursive: true });
@@ -29,14 +29,14 @@ if (mode === 'still') {
   }
 } else {
   // clip: three runs: as filmed; picture held (only shape moves); shape held (only the picture moves)
-  const dir = dirs[0], fr = fs.readdirSync(dir).filter(f => /^f\d+$/.test(f)).sort().slice(0, +(dirs[1] ?? 40)); const names = ['cam.scene', 'cam.clean', 'albP', 'irrP', 'dirP', 'visP', 'lamp', 'geoB', 'detN', 'out'], R = 24, rows: any[] = [];
-  for (const run of ['all', 'shape', 'picture']) { let e: any, first: any, lamp: any; const t0 = performance.now();
+  const dir = dirs[0], fr = fs.readdirSync(dir).filter(f => /^f\d+$/.test(f)).sort().slice(0, +(dirs[1] ?? 40)); const names = ['cam.scene', 'cam.clean', 'albP', 'irrP', 'dirP', 'visP', 'lamp', 'geoB', ...(root.endsWith('base') ? [] : ['geoS']), 'thru', 'detN', 'out'], R = 24, rows: any[] = [];
+  for (const run of (dirs[2] ?? 'all,shape,picture').split(',')) { let e: any, first: any, lamp: any; const t0 = performance.now();
     for (const f of fr) { const g = loadG(d, path.join(dir, f)); first ??= g; const F = g.meta.face, F0 = first.meta.face; e ??= new LightEngine(d, src, g.w, g.h, { ...FILM }); e.camera.s.dt = 1 / 30;
       const inputs: any = run === 'shape' ? { ...g.inputs, color: first.inputs.color } : run === 'picture' ? { ...first.inputs, color: g.inputs.color } : g.inputs, face = run === 'picture' ? F0 : F;
       lamp ??= { pos: [F.origin[0] + 0.2, F.origin[1] + 0.05, F.origin[2] + 0.2], radius: 0.035, rgb: kelvin(3500).map(v => v * 0.5) };
       const q = d.createCommandEncoder(); e.render(q, inputs, [lamp], g.fovY, face); d.queue.submit([q.finish()]); const f0 = (0.5 * g.h) / Math.tan(g.fovY / 2), row: any = { run, f, face };
       const at = [0.035, -0.035].map(x => { const p = [0, 1, 2].map(j => face.origin[j] + face.x[j] * x + face.y[j] * -0.035); return [Math.round(g.w / 2 + (p[0] * f0) / -p[2]), Math.round(g.h / 2 - (p[1] * f0) / -p[2]), (0.009 * f0) / -p[2]]; }); row.at = at;
-      for (const n of names) { const t = T(e, n), raw = await readback(d, t), a = t.format === 'rgba8unorm' ? raw : new Float16Array(raw.buffer); row[n] = at.map(([cx, cy, r]) => { const s = [0, 0, 0, 0]; let c = 0; r = Math.round(r); for (let y = cy - r; y <= cy + r; y++) for (let x = cx - r; x <= cx + r; x++) { const i = (y * t.width + x) * 4; for (let k = 0; k < 4; k++) s[k] += a[i + k]; c++; } return s.map(v => v / c); }); }
+      for (const n of names) { const t = T(e, n), raw = await readback(d, t), a = t.format === 'rgba8unorm' ? raw : new Float16Array(raw.buffer); row[n] = at.map(([cx, cy, r]) => { const s = [0, 0, 0, 0]; let c = 0; r = Math.round(r); for (let y = cy - r; y <= cy + r; y++) for (let x = cx - r; x <= cx + r; x++) { const i = (Math.floor(y * t.height / g.h) * t.width + Math.floor(x * t.width / g.w)) * 4; for (let k = 0; k < 4; k++) s[k] += a[i + k]; c++; } return s.map(v => v / c); }); }
       row.fit = [...new Float16Array((await readback(d, T(e, 'fit'))).buffer)].slice(0, 52); row.expo = [...new Float32Array((await readback(d, T(e, 'cam.expoA'))).buffer)]; const lv = new Float16Array((await readback(d, T(e, 'lev'))).buffer); row.lev = at.map(([x, y]) => { const i = (Math.floor((y / g.h) * 72) * 128 + Math.floor((x / g.w) * 128)) * 4; return [...lv.slice(i, i + 4)]; }); rows.push(row);
       if (g !== first) for (const t of Object.values(g.inputs) as GPUTexture[]) t.destroy(); }
     for (const t of Object.values(e.t) as GPUTexture[]) t.destroy(); e.camera.destroy(); console.log(run, ((performance.now() - t0) / 1000).toFixed(0), 's'); fs.writeFileSync(`${out}/clip.json`, JSON.stringify(rows)); }
