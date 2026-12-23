@@ -20,7 +20,7 @@ if (process.argv[3] !== 'camera') try {
   await move('right-drag pans', () => drag('right'), (x, y) => far(x.at, y.at) > 0.03);
   await move('double-click focuses', () => p.mouse.dblclick(640, 360), (x, y) => y.dist < 0.75 && far(x.at, y.at) > 0.01);
   await move('F frames', () => p.keyboard.press('f'), (x, y) => Math.abs(y.dist - 2.2) < 0.1);
-  for (let i = 0; i < 4; i++) { const v = (await p.locator('[data-angle]').nth(i).getAttribute('data-angle')).split(',').map(Number); await move('angle ' + i, () => p.locator('[data-angle]').nth(i).click(), (x, y) => Math.abs(y.yaw - v[0]) < 0.05 && Math.abs(y.pitch - v[1]) < 0.05); }
+  for (let i = 0; i < 4; i++) { const v = (await p.locator('[data-angle]').nth(i).getAttribute('data-angle')).split(',').map(Number); await move('angle ' + i, async () => { await p.mouse.move(600 + i, 300); /* a hand on the mouse wakes the faded buttons */ await p.locator('[data-angle]').nth(i).click(); }, (x, y) => Math.abs(y.yaw - v[0]) < 0.05 && Math.abs(y.pitch - v[1]) < 0.05); }
   await move('O orbits by itself', () => p.keyboard.press('o'), (x, y) => y.yaw - x.yaw > 0.05);
   await move('R resets the view', () => p.keyboard.press('r'), (x, y) => Math.abs(y.dist - 1.55) < 0.05 && Math.abs(y.yaw - 0.62) < 0.05);
   c = await st(); ok('R resets the lamp', c.ui.look === 'orb' && c.ui.bright === 0 && c.auto); if (c.ui.space) await p.keyboard.press('v');
