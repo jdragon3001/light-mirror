@@ -27,6 +27,19 @@ Rubber 1100 kg/m3, steel 7850, ping-pong 2.7 g and 40 mm (the official ball), wa
 ## Room
 Looks are lined up in scale, averaged, then flat surfaces are found by random sampling and least squares. Small patches that do not stand square to a much larger wall are treated as bumps, because one such patch once tipped the whole room by 24 degrees. A constant scale fault in the depth cannot be seen from the depth alone: 3% too far stays 3 cm at 1 m.
 
+## Results (run, 2026-12-23)
+| Check | Result | With `--sabotage` |
+|---|---|---|
+| C5, made-up rooms, 3 seeds | typical 0.55 cm and 0.5-0.7 deg; 127 of 128 surfaces inside 3 cm / 3 deg | 39 of 41 outside |
+| C6 | bounce at most 1.2% off; 0 of 200 throws through; all six balls fall off the edge | fails all three parts |
+| C7, made-up hands, 3 seeds | 97, 97, 98 of 100 | 56 of 100 |
+
+- The one C5 miss (3.3 cm) had a lasting 3.9% scale fault in its depth. So C5 holds only if perception gets scale right to about 3%.
+- C5 leaves out surfaces under 6% of the picture (16 of 144). First tried at 3%: a desk three pixel rows high cannot be measured, and three such surfaces failed. Below that the model should guess a desk instead.
+- Seeds 5 (C5) and 11 (C7) were used while tuning; 101 and 202 were not. Seed 101 of C7 ran before the ghost-hand fixes.
+
+Traps from real clips: MediaPipe sometimes shows a ghost hand for one or two looks, reports one hand twice with a weak score, or gives a wrong first left/right label. The tracker handles all three. Dropping hands that are half out of the picture is wrong: throws leave the picture (C7 fell to 60).
+
 ## Not proved yet
 - C5 on rendered rooms or on real depth-model output: `data/truth/room_*` does not exist yet.
 - C7 with a real person grabbing: the hands in the check are made up, with measured shake.
