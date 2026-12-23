@@ -81,7 +81,7 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
     a += (sphere_irradiance(P, s.nDetail, l) + floorE) * v; b += (sphere_irradiance(P, n, l) + floorE) * v;
     s.thickness = m.thru[i];
     if (skin > 0.02) { let h = shade_skin(s, l); let front = smoothstep(0.0, 0.4, dot(normalize(d), s.view)); // matte.wgsl rounds the outline off within a few pixels; a front lamp would draw a bright line along that
-      spec += h.specular * v * skin * mix(1.0, mix(0.25, 1.0, smoothstep(6.0, 18.0, m.inside / s.px * 720.0 / F.full.y)), front); }
+      spec += h.specular * v * (p0.x + 0.35 * p1.w) /* hands carry far less oil than a face, palms none */ * mix(1.0, mix(0.25, 1.0, smoothstep(6.0, 18.0, m.inside / s.px * 720.0 / F.full.y)), front); }
     // Metres of hair or fibre between here and the lamp, finer than the grid near the outline.
     let here = min(m.thru[i], 1.2 * m.thick); let path = max(m.thru[i] - here + here * m.chord / max(m.thick, 1e-4), 0.0005);
     if (hair > 0.02) {
