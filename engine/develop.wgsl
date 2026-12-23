@@ -1,6 +1,6 @@
 // First and last things the camera model does before the light engine runs:
-// main: picture -> light in the room, plus the same picture with its noise taken out (materials are read from that, so added light carries no boiling noise).
-// room: the empty room, decoded only. patches: small cut-outs for the noise meter. react: exposure and white balance.
+// main: picture -> light in the room, plus the same picture with its noise taken out (clip.wgsl turns that into what materials are read from, so added light carries no boiling noise).
+// patches: small cut-outs for the noise meter. react: exposure and white balance.
 //!include common
 //!include curve
 @group(0) @binding(0) var smp: sampler;
@@ -8,7 +8,6 @@
 @group(0) @binding(2) var color: texture_2d<f32>;    // sRGB-decoded picture
 @group(0) @binding(3) var hist: texture_2d<f32>;     // last clean picture, picture values, a = how settled
 @group(0) @binding(4) var outL: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(5) var outClean: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(6) var outHist: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(7) var outP: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(8) var mul: texture_2d<f32>;
@@ -35,12 +34,7 @@ fn same(d: vec3f, s: vec3f, k: f32) -> f32 { let q = d / (s * k); return 1.0 - s
   a = vec3f(a.x, ch.yz / w); let h = textureLoad(hist, p, 0); var settled = 0.0;
   if (C.grain.z > 0.0) { settled = min(h.w + 1.0, 32.0) * same(h.xyz - c, s, 5.0) * same(h.xyz - a, s, 3.6); a = mix(a, h.xyz, settled / (settled + 1.0)); }
   textureStore(outL, p, vec4f(undoTone(C, raw), 1));
-  textureStore(outClean, p, vec4f(decode(C, clamp(toRGB(a), vec3f(0), vec3f(1))), 1));
   textureStore(outHist, p, vec4f(a, settled));
-}
-@compute @workgroup_size(8, 8) fn room(@builtin(global_invocation_id) id: vec3u) {
-  if (any(id.xy >= textureDimensions(outL))) { return; }
-  textureStore(outL, id.xy, vec4f(undoTone(C, textureLoad(color, id.xy, 0).rgb), 1));
 }
 // 40 patches of 64x64 in an 8x5 sheet.
 @compute @workgroup_size(8, 8) fn patches(@builtin(global_invocation_id) id: vec3u) {

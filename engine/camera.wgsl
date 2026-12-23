@@ -16,6 +16,7 @@
 @group(0) @binding(8) var clean: texture_2d<f32>;  // the same picture without its noise, picture values Y Cb Cr
 @group(0) @binding(9) var expo: texture_2d<f32>;   // white balance rgb, log2 exposure
 @group(0) @binding(10) var tileD: texture_2d<f32>; // this camera's grain in dark areas: Y Cb Cr, strength 1
+@group(0) @binding(12) var gain: texture_2d<f32>;  // how much brighter clipped places really were (clip.wgsl)
 @group(0) @binding(11) var tileB: texture_2d<f32>; // and in bright ones
 fn grain(p: vec2u, dark: f32) -> vec3f {
   var n = vec3f(0); let a = sqrt(clamp(dark, 0.0, 1.0)); let b = sqrt(1.0 - clamp(dark, 0.0, 1.0));
@@ -25,7 +26,9 @@ fn grain(p: vec2u, dark: f32) -> vec3f {
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let sz = textureDimensions(outC); if (any(id.xy >= sz)) { return; }
   let uv = (vec2f(id.xy) + 0.5) / vec2f(sz); let ex = textureLoad(expo, vec2u(0), 0); let k = ex.rgb * exp2(ex.w);
-  let L0 = textureLoad(color, id.xy, 0).rgb; let m = textureLoad(mul, id.xy, 0).rgb;
+  let L0 = textureLoad(color, id.xy, 0).rgb; var m = textureLoad(mul, id.xy, 0).rgb;
+  // Unchanged light keeps the picture as it was; the dimmer it gets, the more of what clipping hid comes back.
+  let dimmer = 1.0 - max(m.r * k.r, max(m.g * k.g, m.b * k.b)); m *= mix(vec3f(1), textureLoad(gain, id.xy, 0).rgb, smoothstep(0.0, 0.35, dimmer));
   var add = min(textureLoad(lamp, id.xy, 0).rgb, vec3f(400.0)) * (1.0 - C.wb.z) + textureSampleLevel(glow, smp, uv, 0).rgb * C.wb.z;
   add += C.curve.w * max(lum(add) - C.curve.z, 0.0); // far past clipping every colour turns white
   let e0 = encode(C, L0); let e1 = encode(C, k * (L0 * m + add));

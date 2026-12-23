@@ -105,19 +105,33 @@ export const tilesOf = (p: Profile) => p.psd.map((x, i) => new Uint8Array(new Fl
 
 export interface CameraSettings { curve: Curve; exposure: number; balance: number; grain: number; dt: number }
 export class Camera {
-  // Exposure gives back about 60% of the added light in stops, over about half a second; white balance a quarter of the tint, slower (research/camera.md).
-  s: CameraSettings = { curve: DEFAULT_CURVE, exposure: 0.6, balance: 0.25, grain: 1, dt: 0 };
+  // Exposure gives back about 60% of the added light in stops, over about half a second; white balance an eighth of the tint, slower (research/camera.md).
+  s: CameraSettings = { curve: DEFAULT_CURVE, exposure: 0.6, balance: 0.12, grain: 1, dt: 0 };
   private meter = new NoiseMeter(); private worker?: Worker; private set = 0; private taken = 0; sessions = 0; profile: Profile = this.meter.profile();
   private u: GPUBuffer; private t: Record<string, GPUTexture> = {}; private smp: GPUSampler; private frame = -1; private lastId?: number; private fresh = true; private jump = true; private r = rng(7); private last = 0;
+  private sides: { u: GPUBuffer; lev: { c: GPUTexture; w: GPUTexture; out: GPUTexture; ow: GPUTexture }[] }[] = [];
   private corners = new Float32Array(96); private reads: { b: GPUBuffer; busy: boolean }[] = []; private pend: (() => void)[] = []; private waits: Promise<void>[] = []; private settle = 2; private room?: GPUTexture; private roomOut?: GPUTexture;
   constructor(private g: Gpu, readonly w: number, readonly h: number) {
     this.u = g.uniform(64 + 16 * (8 + 17 + 24), 'Cam'); this.smp = g.device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-    for (const n of ['scene', 'clean', 'histA', 'histB']) this.t[n] = g.tex(w, h, 'rgba16float', n); for (const n of ['expoA', 'expoB']) this.t[n] = g.tex(1, 1, 'rgba32float', n);
+    for (const n of ['scene', 'clean', 'gain', 'histA', 'histB']) this.t[n] = g.tex(w, h, 'rgba16float', n); for (const n of ['expoA', 'expoB']) this.t[n] = g.tex(1, 1, 'rgba32float', n);
+    for (let k = 0; k < 2; k++) { const u = g.uniform(16), lev: Camera['sides'][number]['lev'] = []; g.device.queue.writeBuffer(u, 0, new Float32Array([k, 0, 0, 0])); for (let i = 0, x = w >> 2, y = h >> 2; i < 9 && Math.min(x, y) >= 1; i++, x >>= 1, y >>= 1) lev.push({ c: g.tex(x, y), w: g.tex(i ? 1 : x, i ? 1 : y), out: g.tex(x, y), ow: g.tex(x, y, 'r32float') }); this.sides.push({ u, lev }); }
+    for (const [n, k] of [['full0', 4], ['fullX', 4], ['full1', 8], ['full2', 16], ['full3', 32], ['full4', 64]] as const) this.t[n] = g.tex(w / k, h / k, 'rgba16float', n);
     this.t.sheet = g.tex(S * COLS, S * ROWS, 'rgba8unorm', 'sheet'); for (const n of ['tileD', 'tileB']) this.t[n] = g.tex(T, T, 'rgba16float', n);
     this.move(); this.grain(tilesOf(this.profile));
     if (typeof document !== 'undefined') { this.worker = new Worker(new URL('./meter.worker.ts', import.meta.url), { type: 'module' }); this.worker.onmessage = e => this.adopt(e.data); }
   }
-  destroy() { this.worker?.terminate(); for (const x of Object.values(this.t)) x.destroy(); this.roomOut?.destroy(); }
+  /** Spreads the colour of bright, unclipped things over the clipped ones, room and person apart, then works out the lost light. */
+  private unclip(enc: GPUCommandEncoder, I: { color: GPUTexture; roomColor: GPUTexture; alpha?: GPUTexture }) {
+    const { g, t, smp, u: C } = this, F = C;
+    this.sides.forEach(({ u: P, lev }, k) => {
+      g.run(enc, 'clip', 'seed', { smp, C, P, color: k ? I.color : I.roomColor, alpha: I.alpha!, outT: lev[0].c, outW: lev[0].w, outG: k ? t.full0 : t.fullX }, lev[0].c);
+      for (let i = 1; i < lev.length; i++) g.run(enc, 'fill', 'pull', { F, smp, srcGeo: lev[i - 1].c, srcAlpha: i > 1 ? lev[i - 1].ow : lev[0].w, outGeo: lev[i].c, outW: lev[i].ow }, lev[i].c);
+      let low = lev[lev.length - 1].c; for (let i = lev.length - 2; i >= 0; i--) { g.run(enc, 'fill', 'push', { F, smp, srcGeo: lev[i].c, srcAlpha: i ? lev[i].ow : lev[i].w, srcAux: low, outGeo: lev[i].out }, lev[i].c); low = lev[i].out; }
+    });
+    for (let i = 1; i < 5; i++) g.run(enc, 'bloom', 'down', { smp, src: t['full' + (i - 1)], dst: t['full' + i], b: C }, t['full' + i]);
+    g.run(enc, 'clip', 'main', { smp, C, P: this.sides[0].u, alpha: I.alpha!, pic: t.histA, tintR: this.sides[0].lev[0].out, tintP: this.sides[1].lev[0].out, full: t.full4, outG: t.gain, outL: t.clean }, t.gain);
+  }
+  destroy() { for (const s of this.sides) for (const l of s.lev) for (const x of Object.values(l)) x.destroy(); this.worker?.terminate(); for (const x of Object.values(this.t)) x.destroy(); this.roomOut?.destroy(); }
   reset() { this.fresh = this.jump = true; }
   /** Exposure right now: white balance r, g, b and log2 of the exposure. For tests and read-outs. */
   get exposure() { return this.t.expoA; }
@@ -125,7 +139,7 @@ export class Camera {
   private adopt(l: Learned) { this.profile = l.profile; this.sessions = l.sessions; this.grain(l.tiles); this.next(); }
   private next() { this.taken = 0; this.set++; this.move(); this.settle = this.sessions < 6 ? 3 : 300; }
   move() { const v = this.strips, n = Math.floor((this.w + v) / (2 * v)); for (let i = 0; i < COLS * ROWS; i++) { const x = v ? Math.floor(this.r() * n) * 2 * v + this.r() * (v - S) : this.r() * (this.w - S); this.corners[i * 2] = Math.floor(Math.max(0, Math.min(x, this.w - S))); this.corners[i * 2 + 1] = Math.floor(this.r() * Math.max(1, this.h - S)); } }
-  begin<X extends { color: GPUTexture; roomColor: GPUTexture; clean?: GPUTexture; id?: number }>(enc: GPUCommandEncoder, I: X): X {
+  begin<X extends { color: GPUTexture; roomColor: GPUTexture; alpha?: GPUTexture; clean?: GPUTexture; id?: number }>(enc: GPUCommandEncoder, I: X): X {
     const { g, t, smp, u: C } = this; const isNew = I.id === undefined || I.id !== this.lastId; this.lastId = I.id;
     for (const f of this.pend.splice(0)) f(); // sheets copied by commands that are submitted by now
     if (isNew) { this.frame++; if (this.frame) [t.histA, t.histB] = [t.histB, t.histA]; }
@@ -135,8 +149,8 @@ export class Camera {
     // Grain now = a fading mix of the last frames' grain, so it moves like the camera's own.
     let e = 0; for (let i = 0; i < n; i++) e += rho ** (2 * i); for (let i = 0; i < n; i++) { const q = rng((this.frame - i) * 7919 + 13); U.set([Math.floor(q() * T), Math.floor(q() * T), rho ** i / Math.sqrt(e), 0], 16 + i * 4); }
     P.sigma.forEach((s, i) => U.set([...s, Math.min(1, Math.max(0, (0.5 - i / 16) / 0.3))], 48 + i * 4)); U.set(this.corners, 116); g.device.queue.writeBuffer(C, 0, U);
-    if (isNew) { g.run(enc, 'develop', 'main', { smp, C, color: I.color, hist: t.histB, outL: t.scene, outClean: t.clean, outHist: t.histA }, t.scene); this.fresh = false; }
-    if (this.room !== I.roomColor || isNew) { this.room = I.roomColor; if (this.roomOut?.width !== I.roomColor.width || this.roomOut?.height !== I.roomColor.height) { this.roomOut?.destroy(); this.roomOut = g.tex(I.roomColor.width, I.roomColor.height, 'rgba16float', 'roomLight'); } g.run(enc, 'develop', 'room', { smp, C, color: I.roomColor, outL: this.roomOut! }, this.roomOut!); }
+    if (isNew) { g.run(enc, 'develop', 'main', { smp, C, color: I.color, hist: t.histB, outL: t.scene, outHist: t.histA }, t.scene); this.unclip(enc, I); this.fresh = false; }
+    if (this.room !== I.roomColor || isNew) { this.room = I.roomColor; if (this.roomOut?.width !== I.roomColor.width || this.roomOut?.height !== I.roomColor.height) { this.roomOut?.destroy(); this.roomOut = g.tex(I.roomColor.width, I.roomColor.height, 'rgba16float', 'roomLight'); } g.run(enc, 'clip', 'room', { smp, C, P: this.sides[0].u, color: I.roomColor, tintR: this.sides[0].lev[0].out, full: t.full4, outL: this.roomOut! }, this.roomOut!); }
     if (isNew && I.color.width === this.w && I.color.height === this.h && this.w > S && this.h > S) this.look(enc, I.color);
     return { ...I, color: t.scene, clean: t.clean, roomColor: this.roomOut! };
   }
@@ -159,6 +173,6 @@ export class Camera {
   finish(enc: GPUCommandEncoder, b: { F: GPUBuffer; lamp: GPUTexture; mul: GPUTexture; glow: GPUTexture; small: GPUTexture; out: GPUTexture }) {
     const { g, t, smp, u: C } = this; [t.expoA, t.expoB] = [t.expoB, t.expoA];
     g.run(enc, 'develop', 'react', { smp, C, color: t.scene, mul: b.mul, lamp: b.small, old: t.expoB, outE: t.expoA }, t.expoA); this.jump = false;
-    g.run(enc, 'camera', 'main', { F: b.F, smp, C, color: t.scene, lamp: b.lamp, mul: b.mul, glow: b.glow, clean: t.histA, expo: t.expoA, tileD: t.tileD, tileB: t.tileB, outC: b.out }, b.out);
+    g.run(enc, 'camera', 'main', { F: b.F, smp, C, color: t.scene, lamp: b.lamp, mul: b.mul, glow: b.glow, clean: t.histA, gain: t.gain, expo: t.expoA, tileD: t.tileD, tileB: t.tileB, outC: b.out }, b.out);
   }
 }

@@ -6,6 +6,12 @@ Code: `engine/camera.ts` (how to call it is at the top), `curve.wgsl`, `develop.
 - Adding light on 29 DoRF cameras (`checks/c11_curve.ts`): middle brightness error 9.6 of 255 with ours, 16.0 with plain sRGB. These are cameras from about 2000; no MacBook camera was measured.
 - Blind estimate: tried on simulated exposure changes of the DoRF cameras, then removed. Where it switched itself on, the error rose from 4.3 to 5.0; stricter gates also made it worse (5.7 to 6.7, 8.0 to 8.8). An exposure pair cannot tell contrast from a bigger exposure step (Grossberg and Nayar 2003, read only). The fixed default is the fallback, always.
 
+## Clipped walls (`engine/clip.wgsl`)
+- On `data/gbuf/glasses` more than half the picture has one channel at 250 or above, but almost no pixel has all three there. Red stops first, then green, then blue, so a dimmed warm wall showed coloured rings.
+- Now the colour comes from bright, unclipped surfaces around the patch, room and person apart, and the brightness from the channel that clipped last. A fully white patch rises up to 60% more in its middle; that number was chosen by eye.
+- The untouched picture is kept and used when nothing is dimmed, so no lamp and dim 1 still returns the input exactly.
+- The white-balance pull was not the cause: it was zero in the glasses pictures. It did cool the neutral wall behind bald (blue up 7 to 9%, red down 4%), so it went from 0.25 to 0.12.
+
 ## Noise
 - Webcam grain is not per-pixel. On VCD2 clip fb4c the brightness grain has size 6 to 7 and the colour grain 10 to 11 (size = 1 + twice the summed neighbour likeness), nearly independent from frame to frame (likeness 0 to 0.08). Strength falls with brightness: 1.8 of 255 at 0.23, 1.15 at 0.58; colour noise is larger than brightness noise.
 - The meter compares 40 still patches six frames apart, for strength by brightness, spectrum and frame-to-frame likeness. It runs in a worker in the browser. On made-up noise of known strength it read 1.53 / 1.43 / 1.51 of 255, as calculated for Y and Cb.
@@ -14,7 +20,7 @@ Code: `engine/camera.ts` (how to call it is at the top), `curve.wgsl`, `develop.
 
 ## Exposure, white balance, lens
 - Clip Zdk9: a lamp enters, mean light peaks and settles in about 0.4 s. The person moves at the same time, so this supports the speed only. Built in: 0.35 s to darken, 0.8 s to brighten.
-- Not measured, chosen: exposure takes back 0.6 of the added light in stops, white balance leans 0.25 against the lamp over 1.5 s, and a room dimmed on purpose is not brightened back.
+- Not measured, chosen: exposure takes back 0.6 of the added light in stops, white balance leans 0.12 against the lamp over 1.5 s, and a room dimmed on purpose is not brightened back.
 - Halo, light at 16 px from the clipped rim: 0.37 (fb4c) and 0.6 (Zdk9), ours 0.10 with spread 0.045. The fall-off has a similar shape. The true strength of those lamps is unknown, so 0.08 is a judgement, not a fit.
 
 ## State of C11
