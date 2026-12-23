@@ -7,7 +7,7 @@ const ui: UI = { ...START }; const orbit = new Orbit();
 let world: World | null = null, hands: Hands | null = null, sound: any = null, handStates: HandState[] = [];
 let orb: V3 = [0.26, 0.05, -0.5], goal: V3 = [...orb], auto = true, autoT = 0, head: V3 = [0, 0, -0.65], held: 'orb' | number | null = null, seen: Seen | null = null, holdZ = 0.5, colorTouched = false;
 const w = window as any; w.mirror = { ui, cam: () => structuredClone(orbit.now), state: () => ({ orb, goal, auto, head, held, frames, fps, seen: seen?.id, hands: handStates.length, lamps }) };
-let lamps: Lamp[] = [], frames = 0, fps = 0;
+let drawn: any[] = [], lamps: Lamp[] = [], frames = 0, fps = 0;
 /** Colour slider: candle orange -> white -> blue sky -> violet -> pink. */
 function hue(x: number): V3 { if (x < 0.55) return kelvin(1700 + (x / 0.55) ** 2 * 4800); const s: V3[] = [kelvin(6500), [0.45, 0.85, 2.4], [1.3, 0.25, 3.6], [2.9, 0.25, 1.1]]; const k = ((x - 0.55) / 0.45) * 3, i = Math.min(2, Math.floor(k)), f = k - i; return s[i].map((v, j) => v * (1 - f) + s[i + 1][j] * f) as V3; }
 
@@ -55,8 +55,8 @@ async function boot() {
     const o = world?.orb(); if (o?.held && held !== 'orb') { goal = [...o.pos]; orb = [...o.pos]; auto = false; }
     const l = LOOKS.find(l => l.id === ui.look)!, t = now / 1000; lamps = l.make(orb, t, l.power * 2 ** ui.bright, colorTouched || !l.color ? hue(ui.warm) : l.color, head);
     for (const f of world?.orbs() ?? []) if (lamps.length < 4) lamps.push({ pos: f.pos, radius: f.radius, rgb: f.rgb });
-    engine.s.roomDim += ((ui.compare ? 1 : ui.room) - engine.s.roomDim) * Math.min(1, dt * 5); const enc = device.createCommandEncoder(), props = world?.props() ?? [];
-    engine.render(enc, { ...s.inputs, id: s.id }, ui.compare ? [] : lamps, s.fovY, s.face, ui.compare ? [] : props); shown = Math.min(1, shown + dt * 1.2);
+    engine.s.roomDim += ((ui.compare ? 1 : ui.room) - engine.s.roomDim) * Math.min(1, dt * 5); const enc = device.createCommandEncoder(), props = [...(world?.props() ?? []), ...(l.body?.(lamps, t) ?? [])];
+    drawn = props; engine.render(enc, { ...s.inputs, id: s.id }, ui.compare ? [] : lamps, s.fovY, s.face, ui.compare ? [] : props); shown = Math.min(1, shown + dt * 1.2);
     if (ui.space) screen.room(enc, orbit, dt, s, engine.output, s.inputs.roomColor, engine.tex('geoP'), engine.tex('geoR'), engine.tex('dirR'), engine.tex('albR'), engine.s.roomDim, [...lamps.map(l => ({ pos: l.pos, r: l.radius, c: l.rgb.map(v => Math.min(1, 0.4 + v)) as V3 })), ...props.map(p => ({ pos: p.pos, r: p.radius, c: p.color }))], world?.planes().map(p => p.polygon) ?? []);
     else screen.mirror(enc, engine.output, shown);
     const t0 = performance.now(); busy++; device.queue.submit([enc.finish()]); device.queue.onSubmittedWorkDone().then(() => { busy--; const ms = performance.now() - t0; slow = slow * 0.95 + ms * 0.05; });
@@ -99,7 +99,7 @@ let recording = false;
 async function recordFilm() {
   const v = document.querySelector('video') as HTMLVideoElement | null, stream = (w.camera ?? v?.srcObject) as MediaStream | undefined; if (recording) return; if (!stream) return view.note('Film needs the camera');
   recording = true; const track: any[] = [], t0 = performance.now(), rec = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp9', videoBitsPerSecond: 40e6 }), parts: Blob[] = []; rec.ondataavailable = e => parts.push(e.data); rec.start();
-  const timer = setInterval(() => { const t = (performance.now() - t0) / 1000; track.push({ t, lamps: structuredClone(lamps), room: ui.room, props: structuredClone(world?.props() ?? []) }); view.note(`Recording, ${Math.max(0, 10 - t).toFixed(0)}`, 400); if (t >= 10) { clearInterval(timer); rec.stop(); } }, 1000 / 30);
+  const timer = setInterval(() => { const t = (performance.now() - t0) / 1000; track.push({ t, lamps: structuredClone(lamps), room: ui.room, props: structuredClone(drawn) }); view.note(`Recording, ${Math.max(0, 10 - t).toFixed(0)}`, 400); if (t >= 10) { clearInterval(timer); rec.stop(); } }, 1000 / 30);
   rec.onstop = async () => { recording = false; view.note('Rendering the film. This takes a few minutes; carry on playing.', 6000); const f = new FormData(); f.set('clip', new Blob(parts)); f.set('track', JSON.stringify(track)); try { const r = await (await fetch('/api/film', { method: 'POST', body: f })).json(); const poll = setInterval(async () => { const s = await (await fetch(`/api/film/${r.id}`)).json(); if (s.done || s.error) clearInterval(poll); if (s.done) view.note(`Film ready: ${s.path}`, 12000); if (s.error) view.note(s.error, 8000); }, 3000); } catch { view.note('The film could not start. Is the app opened with start.command?', 6000); } };
 }
 boot().catch(e => { console.error(e); view.gate('Something broke while starting. Reload to try again.', -1, [['Reload', () => location.reload()]]); });
