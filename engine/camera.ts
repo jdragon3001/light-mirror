@@ -124,7 +124,7 @@ export class Camera {
   private grain(tiles: Uint8Array[]) { ['tileD', 'tileB'].forEach((n, i) => this.g.device.queue.writeTexture({ texture: this.t[n] }, tiles[i] as any, { bytesPerRow: T * 8 }, [T, T])); }
   private adopt(l: Learned) { this.profile = l.profile; this.sessions = l.sessions; this.grain(l.tiles); this.next(); }
   private next() { this.taken = 0; this.set++; this.move(); this.settle = this.sessions < 6 ? 3 : 300; }
-  move() { const [x0, y0, x1, y1] = this.area; for (let i = 0; i < COLS * ROWS; i++) { this.corners[i * 2] = Math.floor(x0 * this.w + this.r() * Math.max(1, (x1 - x0) * this.w - S)); this.corners[i * 2 + 1] = Math.floor(y0 * this.h + this.r() * Math.max(1, (y1 - y0) * this.h - S)); } }
+  move() { const v = this.strips, n = Math.floor((this.w + v) / (2 * v)); for (let i = 0; i < COLS * ROWS; i++) { const x = v ? Math.floor(this.r() * n) * 2 * v + this.r() * (v - S) : this.r() * (this.w - S); this.corners[i * 2] = Math.floor(Math.max(0, Math.min(x, this.w - S))); this.corners[i * 2 + 1] = Math.floor(this.r() * Math.max(1, this.h - S)); } }
   begin<X extends { color: GPUTexture; roomColor: GPUTexture; clean?: GPUTexture; id?: number }>(enc: GPUCommandEncoder, I: X): X {
     const { g, t, smp, u: C } = this; const isNew = I.id === undefined || I.id !== this.lastId; this.lastId = I.id;
     for (const f of this.pend.splice(0)) f(); // sheets copied by commands that are submitted by now
@@ -141,8 +141,8 @@ export class Camera {
     return { ...I, color: t.scene, clean: t.clean, roomColor: this.roomOut! };
   }
   bloom = 0.08;
-  /** Part of the picture the noise meter may look at: x0, y0, x1, y1 as shares. Tests hold the rest back. */
-  area = [0, 0, 1, 1];
+  /** For tests: the noise meter looks only at every other strip of this many pixels, so the rest can judge it. 0 = everywhere. */
+  strips = 0;
   /** Copies this frame's patches out. Busy for the first seconds, then one set about every ten. */
   private look(enc: GPUCommandEncoder, color: GPUTexture) {
     if (this.settle > 0 && --this.settle > 0) return; let r = this.reads.find(x => !x.busy);

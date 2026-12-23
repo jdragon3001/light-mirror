@@ -1,6 +1,6 @@
 """The judge: what this camera's noise really is, measured apart from the engine's own meter. Y, Cb, Cr (BT.601) in 0..1 code values.
 truth(frames) finds still pixels over time, then gives noise strength per brightness, grain size and frame-to-frame likeness."""
-import numpy as np, subprocess, cv2
+import numpy as np, subprocess, cv2; cv2.setNumThreads(2)
 M = np.array([[.299, .587, .114], [-.168736, -.331264, .5], [.5, -.418688, -.081312]])
 def read(path, n=60, skip=0):
     w, h = [int(x) for x in subprocess.run(['ffprobe', '-v', 'quiet', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', path], capture_output=True, text=True).stdout.strip().split(',')[:2]]
@@ -26,6 +26,8 @@ def acf(D, mask, lags=9):
 def size(a): return 1 + 2 * np.clip(a[:, 1:], 0, 1).sum(1).mean()  # grain size in pixels: how many neighbours move together
 def blocks(v, k=16):
     h, w = v.shape[-2] // k * k, v.shape[-1] // k * k; return v[..., :h, :w].reshape(*v.shape[:-2], h // k, k, w // k, k)
+def unseen(mask, strip=128):  # the strips the engine's meter never looked at
+    return mask & ((np.arange(mask.shape[1]) // strip) % 2 == 1)
 def lowcut(d):  # drop flicker and exposure drift, keep grain and blotches
     return np.stack([x - cv2.blur(x, (65, 65)) for x in d])
 def measure(F, mask=None, bins=16, far=6, least=3000):

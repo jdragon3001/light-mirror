@@ -30,12 +30,15 @@ fn grain(p: vec2u, dark: f32) -> vec3f {
   add += C.curve.w * max(lum(add) - C.curve.z, 0.0); // far past clipping every colour turns white
   let e0 = encode(C, L0); let e1 = encode(C, k * (L0 * m + add));
   // How much the change of light and curve stretches the noise that is already there.
-  let c0 = textureLoad(clean, id.xy, 0).xyz; let b0 = clamp(toRGB(c0), vec3f(0.004), vec3f(0.996)); let h = 0.004;
-  let up = encode(C, k * (decode(C, b0 + h) * m + add)); let mid = encode(C, k * (decode(C, b0) * m + add)); let dn = encode(C, k * (decode(C, b0 - h) * m + add));
-  let g = dot(LW, up - dn) / (2.0 * h);
+  let q0 = textureLoad(clean, id.xy, 0); let c0 = q0.xyz; let b0 = clamp(toRGB(c0), vec3f(0.004), vec3f(0.996)); let h = 0.004;
+  let d0 = decode(C, b0); let dp = decode(C, b0 + h); let dn = decode(C, b0 - h); let mid = encode(C, k * (d0 * m + add));
+  let g = dot(LW, encode(C, k * (dp * m + add)) - encode(C, k * (dn * m + add))) / (2.0 * h);
+  // The lamp's light is read off the cleaned picture; a little noise survives cleaning and comes back with the light.
+  let gl = dot(LW, encode(C, k * (d0 * m + add * dp / d0)) - encode(C, k * (d0 * m + add * dn / d0))) / (2.0 * h) * min(lum(m), 1.0);
   let s0 = sigAt(C, c0.x); let s1 = sigAt(C, dot(LW, mid)); let have = g * s0.xyz; let want = s1.xyz;
   let changed = smoothstep(0.0005, 0.003, max(max(abs(e1.r - e0.r), abs(e1.g - e0.g)), abs(e1.b - e0.b)));
-  let more = sqrt(max(want * want - have * have, vec3f(0))) * grain(id.xy, s1.w);
+  let left = gl * gl * s0.xyz * s0.xyz * 0.25 / (1.0 + q0.w / 8.0) + vec3f(2.6e-6, 0.0, 0.0); // 2.6e-6: rounding and dither to 8 bits
+  let more = sqrt(max(want * want - have * have - left, vec3f(0))) * grain(id.xy, s1.w);
   let less = (1.0 - min(want / max(have, vec3f(1e-6)), vec3f(1))) * g * (toYCC(e0) - c0);
   let dither = ign(vec2f(id.xy), C.grain.w % 64.0) - 0.5;
   textureStore(outC, id.xy, vec4f(e1 + changed * (C.grain.y * toRGB(more - less) + dither / 255.0), 1));

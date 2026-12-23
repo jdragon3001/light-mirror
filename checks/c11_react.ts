@@ -1,0 +1,12 @@
+// Exposure and white balance: still with no lamp, darker with one, eased, back again. tsx checks/c11_react.ts
+import { device, sources, upload, readback, toLinear } from '../tools/host.ts'; import { Gpu } from '../engine/gpu.ts'; import { Camera } from '../engine/camera.ts';
+const d = await device(), g = new Gpu(d, sources()), w = 320, h = 180, cam = new Camera(g, w, h); cam.s.dt = 1 / 30;
+const flat = (v: number[]) => { const a = new Float16Array(w * h * 4); for (let i = 0; i < a.length; i += 4) a.set([...v, 1], i); return upload(d, w, h, 'rgba16float', a); };
+const px = new Uint8Array(w * h * 4).map((_, i) => (i % 4 === 3 ? 255 : 60 + ((i >> 2) % w) / 4)), color = upload(d, w, h, 'rgba16float', toLinear(px)), one = flat([1, 1, 1]), off = flat([0, 0, 0]), warm = flat([0.5, 0.25, 0.08]), dim = flat([0.4, 0.4, 0.4]), F = g.uniform(1024), out = g.tex(w, h, 'rgba8unorm'); let id = 0;
+async function run(n: number, lamp: GPUTexture, mul = one) { const r: number[][] = []; for (let i = 0; i < n; i++) { const e = d.createCommandEncoder(); cam.begin(e, { color, roomColor: color, id: id++ }); cam.finish(e, { F, lamp, mul, glow: lamp, small: lamp, out }); d.queue.submit([e.finish()]); r.push([...new Float32Array((await readback(d, cam.exposure)).buffer)]); } return r; }
+let fail = 0; const say = (ok: boolean, t: string) => { console.log(ok ? 'ok  ' : 'FAIL', t); if (!ok) fail++; }; const diff = async () => { const o = await readback(d, out); let m = 0; for (let i = 0; i < o.length; i++) m = Math.max(m, Math.abs(o[i] - px[i])); return m; };
+await run(3, off); say((await diff()) === 0, 'no lamp: picture untouched');
+const on = await run(60, warm), end = on[59]; say(on[0][3] > end[3] * 0.25 && end[3] < -0.3, `lamp on: exposure ${end[3].toFixed(2)} stops, first frame only ${on[0][3].toFixed(2)}`);
+let mono = true; for (let i = 1; i < 60; i++) if (on[i][3] > on[i - 1][3] + 1e-6) mono = false; const t = on.findIndex(x => x[3] < end[3] * 0.63) / 30; say(mono && t > 0.2 && t < 0.6, `eases without swinging, two thirds there after ${t.toFixed(2)} s`);
+say(end[0] < 1 && end[2] > 1, `white balance leans against the warm lamp: r ${end[0].toFixed(2)} b ${end[2].toFixed(2)}`);
+await run(300, off); say((await diff()) === 0, 'lamp off again: picture back to untouched'); const dk = await run(90, off, dim); say(Math.abs(dk[89][3]) < 1e-3, 'a room dimmed on purpose is not brightened back'); console.log(fail ? 'FAIL' : 'PASS'); d.destroy(); process.exit(fail ? 1 : 0);

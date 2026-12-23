@@ -16,6 +16,7 @@
 @group(0) @binding(10) var old: texture_2d<f32>;
 @group(0) @binding(11) var outE: texture_storage_2d<rgba32float, write>;
 fn near(d: vec3f, s: vec3f, k: f32) -> f32 { let q = d / (s * k); let w = max(1.0 - dot(q, q), 0.0); return w * w; } // 1 = same thing seen through noise, 0 = something else
+fn same(d: vec3f, s: vec3f, k: f32) -> f32 { let q = d / (s * k); return 1.0 - smoothstep(0.5, 1.0, dot(q, q)); } // as near(), but certain until half way
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let sz = textureDimensions(outL); if (any(id.xy >= sz)) { return; }
   let p = vec2i(id.xy); let raw = textureLoad(color, p, 0).rgb; let c = toYCC(linToSrgb(raw)); let s = max(sigAt(C, c.x).xyz, vec3f(0.0012));
@@ -25,8 +26,14 @@ fn near(d: vec3f, s: vec3f, k: f32) -> f32 { let q = d / (s * k); let w = max(1.
     let q = clamp(p + vec2i(round(r * vec2f(cos(t), sin(t)))), vec2i(0), vec2i(sz) - 1);
     let n = toYCC(linToSrgb(textureLoad(color, q, 0).rgb)); let k = near(n - c, s, 4.5); a += n * k; w += k;
   }
-  a /= w; let h = textureLoad(hist, p, 0); var settled = 0.0;
-  if (C.grain.z > 0.0) { let k = near(h.xyz - c, s, 4.0) * near(h.xyz - a, s, 2.5); settled = min(h.w + 1.0, 16.0) * step(0.05, k) * k; a = mix(a, h.xyz, settled / (settled + 1.0)); }
+  a /= w; var ch = a; w = 1.0;
+  for (var i = 0; i < 14; i++) { // colour only, wider: webcam colour noise comes in blotches 10 to 20 pixels across
+    let r = 9.0 + 1.1 * f32(i); let t = 2.39996 * f32(i) + 1.9;
+    let q = clamp(p + vec2i(round(r * vec2f(cos(t), sin(t)))), vec2i(0), vec2i(sz) - 1);
+    let n = toYCC(linToSrgb(textureLoad(color, q, 0).rgb)); let k = near(n - a, s, 4.0); ch += n * k; w += k;
+  }
+  a = vec3f(a.x, ch.yz / w); let h = textureLoad(hist, p, 0); var settled = 0.0;
+  if (C.grain.z > 0.0) { settled = min(h.w + 1.0, 32.0) * same(h.xyz - c, s, 5.0) * same(h.xyz - a, s, 3.6); a = mix(a, h.xyz, settled / (settled + 1.0)); }
   textureStore(outL, p, vec4f(undoTone(C, raw), 1));
   textureStore(outClean, p, vec4f(decode(C, clamp(toRGB(a), vec3f(0), vec3f(1))), 1));
   textureStore(outHist, p, vec4f(a, settled));
