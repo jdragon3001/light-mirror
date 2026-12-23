@@ -43,3 +43,9 @@ fn basis(n: vec3f) -> mat3x3f {
 }
 // Balls and shards in the room, as spheres for shadows and bounce. xyz metres, w radius.
 struct Props { n: vec4f, s: array<vec4f, 32>, c: array<vec4f, 32> } // c: colour, w = how much light it stops
+/// The map of parts can waver between hair and cloth at the side of a head, and cloth takes a lamp like a wall. Where it is undecided a head has skin (x)
+/// and hair (y), so they get the cloth's share; a scarf reads as nearly all cloth and stays. p0 = skin, hair, eye, lips.
+fn undecided(F: Frame, P: vec3f, p0: vec4f, cloth: f32) -> vec2f {
+  let s = p0.x + p0.y; if (F.faceO.w <= 0.0 || cloth < 0.02 || s < 0.1) { return vec2f(0); } let w = P - F.faceO.xyz;
+  return p0.xy / s * cloth * smoothstep(0.75, 0.55, cloth) * smoothstep(0.1, 0.3, s) * smoothstep(-0.10, -0.06, dot(w, F.faceY.xyz)) * smoothstep(0.16, 0.12, abs(dot(w, F.faceX.xyz)));
+}

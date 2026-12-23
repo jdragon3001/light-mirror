@@ -29,7 +29,7 @@ fn lo(e: vec3f) -> f32 { return min(e.r, min(e.g, e.b)); }
     let a = textureSampleLevel(alpha, smp, q, 0).x; var o = a; // widest matte nearby: hair edges are half wall, half hair, and would pass for a grey wall
     for (var j = 0; j < 4; j++) { let d = 0.012 * vec2f(cos(1.5708 * f32(j) + 0.785), sin(1.5708 * f32(j) + 0.785)); o = max(o, textureSampleLevel(alpha, smp, q + d, 0).x); }
     let mine = smoothstep(0.7, 1.0, select(1.0 - o, a, P.x > 0.5));
-    let w = smoothstep(0.7, 0.86, hi(e)) * (1.0 - smoothstep(0.89, 0.95, hi(e))) * mine * 0.02; let L = decode(C, e); c += vec4f(L / max(lum(L), 1e-3), 1) * w; white += smoothstep(0.88, 1.0, lo(e)) * (1.0 - a);
+    let w = smoothstep(0.7, 0.86, hi(e)) * (1.0 - smoothstep(0.89, 0.95, hi(e))) * mine * 0.02; let L = decode(C, e); c += vec4f(L / max(lum(L), 1e-3), 1) * w; white += smoothstep(0.84, 0.94, lo(e)) * (1.0 - a);
   }
   // The small weight (0.02) lets many pixels outvote a few odd ones before the fill settles on a colour.
   textureStore(outT, id.xy, c / 16.0); textureStore(outW, id.xy, vec4f(c.a / 16.0)); textureStore(outG, id.xy, vec4f(white / 16.0));
@@ -37,7 +37,7 @@ fn lo(e: vec3f) -> f32 { return min(e.r, min(e.g, e.b)); }
 fn lost(e: vec3f, tint: vec3f, dome: f32) -> vec3f {
   let t = smoothstep(0.82, 0.97, hi(e)); if (t <= 0.0 || lo(tint) < 0.02) { return vec3f(1); }
   let L = max(decode(C, e), vec3f(1e-3)); let n = tint / lum(tint); let b = L / n; let ok = 1.01 - smoothstep(vec3f(0.86), vec3f(0.985), e);
-  let y = max(dot(b, ok) / dot(ok, vec3f(1)), hi(b) * smoothstep(0.9, 0.975, lo(e))) * (1.0 + 0.6 * dome);
+  let y = max(dot(b, ok) / dot(ok, vec3f(1)), hi(b) * smoothstep(0.9, 0.975, lo(e))) * (1.0 + 1.8 * pow(dome, 1.3)); // how far past white the middle was nobody knows; held near white it came back as a flat beige patch
   return mix(vec3f(1), n * y / L, t);
 }
 fn soft(uv: vec2f) -> f32 { let e = 0.7 / vec2f(textureDimensions(full)); return 0.25 * (textureSampleLevel(full, smp, uv + e, 0).r + textureSampleLevel(full, smp, uv - e, 0).r + textureSampleLevel(full, smp, uv + vec2f(e.x, -e.y), 0).r + textureSampleLevel(full, smp, uv + vec2f(-e.x, e.y), 0).r); }
@@ -68,15 +68,22 @@ fn wall(e: vec3f) -> f32 { return smoothstep(0.3, 0.6, hi(e)); } // dark things 
   let d = S.rgb - log(L); let edge = smoothstep(0.12, 0.4, hi(abs(d))); let calm = 0.65 * smoothstep(0.8, 0.95, encode(C, exp(S.rgb)).r) * (1.0 - edge);
   // A line or corner takes the brightness of the wall around it but only the colour it lost itself.
   let own = log(lost(e, textureSampleLevel(tintR, smp, uv, 0).rgb, 0.0)); let G1 = mix(G.rgb, vec3f(lum(G.rgb) - lum(own)) + own, edge);
-  var g = exp((G1 + calm * d) * wall(e) * smoothstep(0.0, 0.05, G.a));
+  // A thin dark line on a nearly white wall is half wall: undoing the camera's steep curve there turned faint panel lines into ink.
+  let ink = 0.45 * smoothstep(0.8, 0.95, encode(C, exp(S.rgb)).r) * edge * max(d, vec3f(0));
+  var g = exp((G1 + calm * d + ink) * wall(e) * smoothstep(0.0, 0.05, G.a));
   if (a > 0.02) { // a clipped highlight on a person is half skin, half the colour of the room's light
     let r = textureSampleLevel(tintR, smp, uv, 0).rgb; let p = textureSampleLevel(tintP, smp, uv, 0).rgb; let tint = select(select(0.5 * (r + p), r, lo(p) < 0.02), p, lo(r) < 0.02);
-    g = mix(g, lost(e, tint, 0.0), smoothstep(0.02, 0.6, a)); }
+    // White beside the outline is the wall, not the person: given the person's colour it drew a pale lilac band round the hair.
+    let wallToo = smoothstep(0.8, 0.93, lo(e)) * (1.0 - smoothstep(0.6, 0.97, a)) * smoothstep(0.0, 0.05, G.a);
+    g = mix(g, lost(e, tint, 0.0), smoothstep(0.02, 0.6, a) * (1.0 - wallToo)); }
   textureStore(outG, id.xy, vec4f(g, 1)); textureStore(outL, id.xy, vec4f(capped(L * g), 1));
 }
 @compute @workgroup_size(8, 8) fn room(@builtin(global_invocation_id) id: vec3u) {
   let sz = textureDimensions(outL); if (any(id.xy >= sz)) { return; } let uv = (vec2f(id.xy) + 0.5) / vec2f(sz);
-  let c = textureLoad(color, id.xy, 0).rgb; let e = linToSrgb(c); let G = textureSampleLevel(gainS, smp, uv, 0);
+  // The lamp shines on this colour. Speckles of colour that are lost in grey daylight turn red and green under a warm lamp, so colour is averaged over what has the same brightness; brightness itself is kept.
+  let raw = toYCC(linToSrgb(textureLoad(color, id.xy, 0).rgb)); var ch = vec3f(raw.yz, 1.0);
+  for (var i = 0; i < 24; i++) { let r = 1.5 + 0.75 * f32(i); let t = 2.39996 * f32(i); let n = toYCC(linToSrgb(textureSampleLevel(color, smp, uv + r * vec2f(cos(t), sin(t)) / 720.0 * vec2f(f32(sz.y) / f32(sz.x), 1.0), 0).rgb)); let d = (n - raw) / vec3f(0.07, 0.09, 0.09); let w = max(1.0 - dot(d, d), 0.0); ch += vec3f(n.yz, 1.0) * w * w; }
+  let e = clamp(toRGB(vec3f(raw.x, ch.xy / ch.z)), vec3f(0), vec3f(1)); let c = srgbToLin(e); let G = textureSampleLevel(gainS, smp, uv, 0);
   let g = mix(lost(e, textureSampleLevel(tintR, smp, uv, 0).rgb, soft(uv)), exp(G.rgb * wall(e)), smoothstep(0.0, 0.3, G.a) * (1.0 - person(uv))); // behind the person only the filled-in room is known
   textureStore(outL, id.xy, vec4f(capped(undoTone(C, c) * g), 1));
 }

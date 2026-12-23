@@ -139,10 +139,11 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
     // A dark frame stays dark: at its soft edge the skin's colour and shine would show through it.
     let spec0 = textureLoad(specs, vec2i(16, 0), 0); let bar = smoothstep(0.15, 0.5, textureSampleLevel(parts1, smp, q, 0).y) * spec0.x * spec0.y * (1.0 - smoothstep(0.12, 0.3, lum(ap.rgb)));
     p0 *= 1.0 - bar; skinC *= mix(1.0, min(1.0, 0.02 / max(lum(skinC), 1e-4)), bar);
+    var p1 = textureSampleLevel(parts1, smp, q, 0); let t = undecided(F, P, p0, p1.x); p0.x += t.x; p0.y += t.y; p1.x -= t.x + t.y;
     if (p0.y > 0.02) { var mean = 0.0; for (var i = 0; i < 12; i++) { let t = 1.0472 * f32(i) + 0.5 * f32(i / 6); let r = select(3.0, 7.0, i > 5) * F.full.y / 720.0; let y = textureSampleLevel(albP, smp, uv + r * vec2f(cos(t), sin(t)) / F.full, 0); mean += mix(lum(ap.rgb), lum(y.rgb), y.a) / 12.0; }
       lock = pow(clamp((lum(ap.rgb) + 0.004) / (mean + 0.004), 0.4, 2.2), 1.25); } // shine follows the colour, so its contrast is a little higher
     c += a * lit(P, normalize(g.xyz), dn, skinC, textureSampleLevel(visP, smp, uv, 0), textureSampleLevel(irrP, smp, uv, 0).rgb,
-      textureSampleLevel(bncP, smp, uv, 0).rgb, Mat(p0, textureSampleLevel(parts1, smp, q, 0), th, textureSampleLevel(thru, smp, q, 0), vec4f(0), 1.0 - a, bendAt(uv), x, chord, lock));
+      textureSampleLevel(bncP, smp, uv, 0).rgb, Mat(p0, p1, th, textureSampleLevel(thru, smp, q, 0), vec4f(0), 1.0 - a, bendAt(uv), x, chord, lock));
     if (ls.x > 0.01) { c += lensGlint(pl, uv, i32(ls.y)) * ls.x * smoothstep(0.0, 0.0015, ls.z); }
   }
   if (a < 0.997) {

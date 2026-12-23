@@ -254,11 +254,11 @@ fn grad(p: vec2i, s: i32) -> vec2f { // Sobel at step s, in log units per pixel;
   textureStore(outR, id.xy, vec4f(cap(textureSampleLevel(bgColor, smp, uv, 0).rgb / white * max(textureLoad(fit, vec2i(13, 0), 0).x, 1.0)), 1));
   let g = textureSampleLevel(geoP, smp, uv, 0); let n = normalize(g.xyz + vec3f(0, 0, 1e-5));
   if (a < 0.003 || g.w < 0.05) { /* no shape measured here: leave it to the room, or every later step divides by zero */ textureStore(outP, id.xy, vec4f(0)); textureStore(outN, id.xy, vec4f(n, 0.5)); textureStore(outS, id.xy, vec4f(0)); return; }
-  let b = textureLoad(base, p, 0); let parts = textureSampleLevel(parts0, smp, uv, 0); let hair = parts.y; let skin = skinAt(uv);
+  let b = textureLoad(base, p, 0); let parts = textureSampleLevel(parts0, smp, uv, 0); let more = undecided(F, viewPos(F, uv, g.w), parts, textureSampleLevel(parts1, smp, uv, 0).x); let hair = parts.y + more.y; let skin = min(skinAt(uv) + more.x, 1.0);
   var alb = b.rgb / white; var shine = 1.0;
   let mean = textureLoad(fit, vec2i(9, 0), 0);
   if (mean.a > 0.5) {
-    alb /= mix(oldLight(fit, n), vec3f(1), 0.5 * hair + 0.8 * parts.z);
+    alb /= mix(oldLight(fit, n), vec3f(1), 0.9 * hair + 0.8 * parts.z);
     if (parts.z > 0.02) { alb *= mix(1.0, eyeLift(uv, viewPos(F, uv, g.w)), parts.z); }
     // Spectacle frames: black plastic reads grey through the lens's haze. Dark goes to black, a silver arm stays.
     let fr = textureSampleLevel(parts1, smp, uv, 0).y; alb *= mix(1.0, smoothstep(0.0, 0.3, lum(alb)), fr);

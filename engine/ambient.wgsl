@@ -12,6 +12,8 @@
 @group(0) @binding(8) var fit: texture_2d<f32>;    // light that was already there (prep.wgsl)
 @group(0) @binding(7) var outM: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(9) var color: texture_2d<f32>;
+@group(0) @binding(10) var rim: texture_2d<f32>;    // matte.wgsl: metres inside the outline
+@group(0) @binding(11) var empty: texture_2d<f32>;  // matte.wgsl: the room's colour, spread
 fn open(P: vec3f, n: vec3f) -> f32 {
   var o = 1.0; let up = normalize(vec3f(0.0, 1.0, 0.25)); // most rooms are lit from the ceiling
   for (var i = 0u; i < u32(props.n.x); i++) {
@@ -36,5 +38,12 @@ fn open(P: vec3f, n: vec3f) -> f32 {
   let a = textureSampleLevel(alpha, smp, uv, 0).x; let n = normalize(textureSampleLevel(geoP, smp, uv, 0).xyz + vec3f(0, 0, 1e-5));
   let even = mix(vec3f(1), clamp(1.0 / oldLight(fit, n), vec3f(0.4), vec3f(1.5)), 0.85 * clamp(1.0 - F.roomDim, 0.0, 1.0) * a);
   var wall = vec3f(1); if (a < 0.02) { wall = speck(color, smp, F, uv); }
+  // Webcams sharpen: a pale line runs round the person on the wall. In daylight nobody sees it; in a dimmed room it cuts the person out. It goes down to the wall beside it.
+  let e = textureSampleLevel(rim, smp, uv, 0); let px = -e.z * F.focal / max(textureSampleLevel(geoP, smp, uv, 0).w, 0.05) * 720.0 / F.full.y;
+  let k = e.w * (1.0 - smoothstep(4.0, 8.0, px)) * smoothstep(0.9, 0.5, a) * smoothstep(1.0, 0.7, F.roomDim);
+  if (k > 0.0) { let c = lum(textureSampleLevel(color, smp, uv, 0).rgb); let R = lum(textureSampleLevel(empty, smp, uv, 0).rgb); let body = lum(textureSampleLevel(color, smp, uv - e.xy * (7.0 + px) * F.full.y / 720.0 / F.full, 0).rgb);
+    var lo = R; var hi = R; for (var i = 0; i < 8; i++) { let t = 0.7854 * f32(i); let v = lum(textureSampleLevel(empty, smp, uv + 14.0 * F.full.y / 720.0 * vec2f(cos(t), sin(t)) / F.full, 0).rgb); lo = min(lo, v); hi = max(hi, v); }
+    let plain = smoothstep(0.7, 0.88, lo / max(hi, 1e-3)); // a bright line on a blind or a shelf is really there
+    wall *= mix(1.0, clamp(R / max(c, 1e-3), 0.5, 1.0), k * plain * smoothstep(1.0, 0.7, body / max(R, 1e-3))); } // only where the body is the darker side: a white shirt before a dark wall is brighter for good reason
   textureStore(outM, id.xy, vec4f(even * wall * (m * (1.0 - textureSampleLevel(cover, smp, uv, 0).a) * F.roomDim), 1));
 }
