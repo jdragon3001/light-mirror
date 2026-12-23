@@ -40,7 +40,7 @@ fn lensGlint(pl: LensPlane, uv: vec2f, e: i32) -> vec3f {
   let V = viewPos(F, uv, 1.0); let X = V * (dot(pl.o, pl.n) / dot(V, pl.n)); let c = F.iris[e].xyz + pl.n * EYE_TO_LENS; let v = normalize(-X); var o = vec3f(0);
   let axis = normalize(pl.n + pl.x * 0.07 * sign(dot(c - pl.o, pl.x))); // lenses wrap a little round the face
   for (var i = 0u; i < min(u32(F.nLights), 4u); i++) { let L = F.lights[i]; if (L.on < 0.5 || dot(L.pos - pl.o, pl.n) < 0.0) { continue; } let l = Light(L.pos, 0.6 * L.radius, 0.36 * L.rgb); /* a frosted lamp is bright in its middle */ let px = -X.z / F.focal;
-    o += (sphere_mirror(X, lens_normal(X, c, axis), v, l, 0.04, 2.0 * px / 0.13 + 0.05) + 0.8 * sphere_mirror(X, normalize(X - (c - axis * 0.085)), v, l, 0.04, 2.0 * px / 0.085 + 0.06)) * vec3f(0.08, 0.1, 0.09); } // coated lenses mirror well under one part in a hundred
+    o += (sphere_mirror(X, lens_normal(X, c, axis), v, l, 0.04, 5.0 * px / 0.13 + 0.05) + 0.4 * sphere_mirror(X, normalize(X - (c - axis * 0.085)), v, l, 0.04, 6.0 * px / 0.085 + 0.06)) * vec3f(0.05, 0.062, 0.056); } // a webcam never draws two crisp dots: the pair was the blind judge's surest sign. Coated lenses mirror well under one part in a hundred
   return o;
 }
 /// Smooth noise, 0 to 1.

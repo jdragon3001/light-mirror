@@ -352,8 +352,8 @@ fn shade_eye(s: Surface, l: Light, e: EyePoint) -> Shade {
   let ir = sphere_irradiance(e.pos, s.view, l) * (1.0 - 0.45 * across);
   o.diffuse = mix(scl, ir, e.cornea) * 0.85;
   let R = mix(0.012, 0.0078, e.cornea);
-  let spread = 2.0 * max(s.px, 5e-5) / R + mix(0.10, 0.015, e.cornea); // tear film; sclera is bumpier
-  o.specular = sphere_mirror(e.pos, e.n, s.view, l, 0.021, spread);
+  let spread = 3.5 * max(s.px, 5e-5) / R + mix(0.10, 0.015, e.cornea); // tear film; sclera is bumpier
+  o.specular = sphere_mirror(e.pos, e.n, s.view, l, 0.021, spread) * mix(0.15, 1.0, smoothstep(0.85, 1.0, e.cornea)); // the soft limbus sweeps through the mirror angle once more and drew a second dot
   return o;
 }
 
