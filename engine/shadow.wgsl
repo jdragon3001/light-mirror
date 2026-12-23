@@ -1,0 +1,78 @@
+// Soft shadows from sphere lights: rays from each visible point to random points on the orb,
+// marched through two stacked height fields (person in front, room behind).
+//!include common
+@group(0) @binding(0) var<uniform> F: Frame;
+@group(0) @binding(1) var smp: sampler;
+@group(0) @binding(2) var geoP: texture_2d<f32>;
+@group(0) @binding(3) var geoR: texture_2d<f32>;
+@group(0) @binding(4) var alpha: texture_2d<f32>;
+@group(0) @binding(5) var thick: texture_2d<f32>;
+@group(0) @binding(6) var outP: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(7) var outR: texture_storage_2d<rgba16float, write>;
+
+fn march(P: vec3f, L: vec3f, jitter: f32, person: bool, steps: f32) -> f32 {
+  // Clip the ray at the camera's near side.
+  var E = L; let nearZ = -0.06;
+  if (E.z > nearZ) { E = P + (L - P) * ((nearZ - P.z) / (L.z - P.z)); }
+  let a = projUV(F, P); let b = projUV(F, E);
+  let ia = 1.0 / -P.z; let ib = 1.0 / -E.z;
+  // Clip to the picture: outside it nothing is known, so nothing blocks.
+  var tmax = 1.0; let dir = b - a;
+  if (dir.x > 0) { tmax = min(tmax, (1.0 - a.x) / dir.x); } else if (dir.x < 0) { tmax = min(tmax, -a.x / dir.x); }
+  if (dir.y > 0) { tmax = min(tmax, (1.0 - a.y) / dir.y); } else if (dir.y < 0) { tmax = min(tmax, -a.y / dir.y); }
+  tmax = clamp(tmax, 0.0, 1.0);
+  let lenPx = length(dir * F.geo) * tmax;
+  let n = clamp(lenPx, 8.0, steps);
+  var tr = 1.0; var prevT = 0.0;
+  for (var i = 0.0; i < n; i += 1.0) {
+    // Finer steps close to the surface, where contact shadows live.
+    let s = (i + jitter) / n; let t = tmax * s * mix(s, 1.0, 0.45);
+    let uv = a + dir * t; let d = 1.0 / mix(ia, ib, t); let dPrev = 1.0 / mix(ia, ib, prevT);
+    prevT = t;
+    let span = abs(d - dPrev);
+    let travelled = length(viewPos(F, uv, d) - P);
+    // Person layer
+    let al = textureSampleLevel(alpha, smp, uv, 0).x;
+    if (al > 0.02) {
+      let dp = textureSampleLevel(geoP, smp, uv, 0).w; let th = textureSampleLevel(thick, smp, uv, 0).x;
+      let bias = select(0.004, 0.0015 + 0.03 * min(travelled, 0.06), person);
+      let into = d - dp;
+      if (into > bias && into - span < th) {
+        // Soft entry hides the grid; wisps of hair block only in part.
+        tr *= 1.0 - al * smoothstep(bias, bias * 2.0 + 0.001, into) * smoothstep(th + span, th * 0.7, into);
+      }
+    }
+    // Room layer
+    let dr = textureSampleLevel(geoR, smp, uv, 0).w;
+    let bR = select(0.012 + 0.03 * min(travelled, 0.3), 0.03, person);
+    let intoR = d - dr;
+    if (dr > 0.05 && intoR > bR && intoR < 0.35 + span) { tr *= 1.0 - smoothstep(bR, bR * 1.6, intoR); }
+    if (tr < 0.01) { return 0.0; }
+  }
+  return tr;
+}
+fn vis(P: vec3f, n: vec3f, px: vec2f, person: bool, li: u32) -> f32 {
+  let l = F.lights[li]; if (l.on < 0.5) { return 1.0; }
+  let toL = l.pos - P; let dist = length(toL); let w = toL / dist;
+  if (dot(n, w) < -0.35 - l.radius / dist) { return 0.0; }
+  let B = basis(w); let N = F.rays; var v = 0.0;
+  let r0 = ign(px, fract(F.frame * 0.618) * 64.0); let r1 = ign(px + 37.0, fract(F.frame * 0.754) * 64.0 + f32(li) * 11.0);
+  for (var i = 0.0; i < N; i += 1.0) {
+    let u = fract(r2(i) + vec2f(r0, r1)); let r = sqrt((i + u.x) / N); let phi = 2.0 * PI * u.y;
+    let Lp = l.pos + (B[0] * cos(phi) + B[1] * sin(phi)) * r * l.radius;
+    v += march(P + n * 0.0015, Lp, fract(r1 + i * 0.61803), person, F.steps);
+  }
+  return v / N;
+}
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let sz = textureDimensions(outP); if (any(id.xy >= sz)) { return; }
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(sz); let px = vec2f(id.xy);
+  let a = textureSampleLevel(alpha, smp, uv, 0).x;
+  let n = u32(F.nLights); var vp = vec4f(1); var vr = vec4f(1);
+  let gp = textureLoad(geoP, id.xy, 0); let gr = textureLoad(geoR, id.xy, 0);
+  for (var i = 0u; i < min(n, 4u); i++) {
+    if (a > 0.004) { vp[i] = vis(viewPos(F, uv, gp.w), normalize(gp.xyz), px, true, i); }
+    if (a < 0.996 && gr.w > 0.05) { vr[i] = vis(viewPos(F, uv, gr.w), normalize(gr.xyz), px + 91.0, false, i); }
+  }
+  textureStore(outP, id.xy, vp); textureStore(outR, id.xy, vr);
+}
