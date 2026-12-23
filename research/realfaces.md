@@ -24,3 +24,21 @@ Goliath-4 (email request), HumanOLAT (account and email), ZJU_OLAT on Hugging Fa
 
 ## Gap
 No dark-skinned person under many known lights was found without an account or a request. ICT's Jessica is the darkest. Dark skin is covered only by single-lamp photos (data/stock/lamp) with no known light direction.
+
+## C12 so far (2026-12-23, engine frozen at ff3b111): fails
+
+Ours / plain normal shading / PIXLRelight, lower is better. Face = chin up.
+
+| Person | Skin, by eye | Lamps | LPIPS | Face light error | With the neck |
+|---|---|---|---|---|---|
+| polar/053 | light-medium | 9 | 0.266 / 0.288 / 0.338 | 0.295 / 0.277 / 0.483 | 0.303 / 0.299 / 0.482 |
+| ict/jessica | tan | 8 | 0.436 / 0.423 / 0.524 | 0.396 / 0.405 / 0.599 | 0.383 / 0.394 / 0.586 |
+| ict/westley | light | 8 | 0.400 / 0.390 / 0.481 | 0.308 / 0.358 / 0.553 | 0.304 / 0.354 / 0.555 |
+| all 25 pictures | | | 0.363 / 0.364 / 0.443 | 0.331 / 0.344 / 0.543 | 0.329 / 0.347 / 0.539 |
+
+- 12 of 15 people are not scored. Nobody in the set has dark skin. The sabotage run has not been done.
+- Plain shading uses the even-light photo as skin colour, so it gets real creases and soft shadows for free.
+- The guessed room of gbuffer.py is false on these tight crops and blocks lamps. The check puts the person in an empty black room with no room fill; without that our face error on polar/053 was 0.78.
+- Keeping more of the photo's own soft shading in the skin colour (0.8, now 0.5, in engine/prep.wgsl) looked better on all three people in an offline estimate: 0.314 against 0.329. Not rendered.
+- Skin groups are by eye: with no colour chart in either set, ITA has no fixed reference.
+- Camera directions: a synthetic head gives them back within 0.4 degrees when the guessed normals are perfect, and 5 to 7 when those are 12 degrees off. Six ICT faces are pooled (220 around, 8 below; the lens flare says about 219). Seven POLAR faces are pooled. ict/andrew and ict/emily are solved alone and are the least certain.
