@@ -75,6 +75,9 @@ fn reach(uv: vec2f, dir: vec2f, d: f32, own: f32) -> f32 {
         path += ds * smoothstep(0.3, 0.7, textureSampleLevel(alpha, smp, q, 0).x) * max(here, behind);
         if (path > 0.05) { break; }
       }
+      // Measured depth and normals disagree by a few degrees on real faces: a ray can leave at once from a side that
+      // faces away. Light still has to cross the body there, so a thick part never counts as thin.
+      path = max(path, 0.6 * deep);
       // Fades out towards the lit side: a hard end here draws a stepped line on the skin.
       o[i] = mix(min(path, 0.06), 0.06, smoothstep(-0.1, 0.1, dot(n, w)));
       if (flesh > 0.02 && path < 0.03) {
