@@ -3,7 +3,7 @@
 Ranked by "he says no way" per effort, best first. **TOP** marks the six to build. Effort: S is a preset or a gesture, M is a new piece, L is a project. These are untested guesses, and all of them wait for the core light to be excellent.
 
 1. **TOP, S. Lights out.** He sweeps his palm down and the real room falls dark, leaving only the orb on his face and wall.
-   Scale the de-lit room to near zero and keep the sphere light; all the grain and exposure work then shows. Why top: the biggest jump for the least code, and it makes every other idea look twice as real.
+   Turn the engine's room_dim near zero and keep the sphere light; all the grain and exposure work then shows. Why top: the biggest jump for the least code, and it makes every other idea look twice as real.
 2. **TOP, S. Light in your fist.** He closes his hand on the orb; red light glows through his fingers and blades of light sweep the room as they open.
    Hand joints become occluders for the soft shadow, plus the skin transmission the face already needs. Why top: it answers to his own hand, and no flat filter can fake it.
 3. **TOP, S. Blow out the candle.** The orb is a flame; he puckers and blows, it gutters, dies to an ember and smoke, and the room goes dark. A finger snap relights it.
@@ -31,7 +31,7 @@ Ranked by "he says no way" per effort, best first. **TOP** marks the six to buil
 14. S. **Glass orb, live embers.** He drops it; it shatters and each shard keeps glowing on the desk, lighting him from below.
     Shatter is already planned; the brightest shards carry small lights.
 15. M. **Paint with light.** He pinches and writes in the air; the neon stroke hangs there, lights him, and he can duck behind it.
-    Hand path becomes a tube, lit as a chain of sphere lights with depth hiding.
+    Hand path becomes a tube with depth hiding, lit by up to 8 sphere lights along it.
 16. M. **Laser sword.** A blade grows from his fist, hums, and its colour wraps his face as he swings past it.
     Line of sphere lights along the palm axis, motion blur from the last poses.
 17. M. **Firefly on the finger.** A small swarm drifts around the room and one lands on his outstretched finger, lighting the nail.
@@ -43,7 +43,7 @@ Ranked by "he says no way" per effort, best first. **TOP** marks the six to buil
 20. M. **Marble flood.** Hundreds of glowing marbles pour down, pile on the desk, roll off the edge and bounce off his hands.
     Instanced physics balls on room planes and hand colliders; cluster them into a few lights.
 21. M. **Paintball light.** Each bounce leaves a glowing splat that stays on wall, desk or chair and keeps lighting the spot.
-    Collision point and normal become a decal on the collision surface with a weak light.
+    Collision point and normal become a glowing decal; only the newest few also cast light (8 at most).
 22. M. **Soap bubbles.** Iridescent bubbles float past, reflect his room, and pop when he pokes them.
     Low-gravity balls, a thin-film shader over the camera image, fingertip collision.
 23. M. **Chrome ball.** He holds a mirror sphere and sees his own face curved in it.
