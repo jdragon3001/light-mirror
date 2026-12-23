@@ -210,7 +210,7 @@ fn grad(p: vec2i, s: i32) -> vec2f { // Sobel at step s, in log units per pixel;
   let white = textureLoad(fit, vec2i(10, 0), 0).x;
   textureStore(outR, id.xy, vec4f(cap(textureSampleLevel(bgColor, smp, uv, 0).rgb / white), 1));
   let g = textureSampleLevel(geoP, smp, uv, 0); let n = normalize(g.xyz + vec3f(0, 0, 1e-5));
-  if (a < 0.003) { textureStore(outP, id.xy, vec4f(0)); textureStore(outN, id.xy, vec4f(n, 0.5)); textureStore(outS, id.xy, vec4f(0)); return; }
+  if (a < 0.003 || g.w < 0.05) { /* no shape measured here: leave it to the room, or every later step divides by zero */ textureStore(outP, id.xy, vec4f(0)); textureStore(outN, id.xy, vec4f(n, 0.5)); textureStore(outS, id.xy, vec4f(0)); return; }
   let b = textureLoad(base, p, 0); let parts = textureSampleLevel(parts0, smp, uv, 0); let hair = parts.y; let skin = skinAt(uv);
   var alb = b.rgb / white;
   let mean = textureLoad(fit, vec2i(9, 0), 0);
@@ -240,7 +240,7 @@ fn grad(p: vec2i, s: i32) -> vec2f { // Sobel at step s, in log units per pixel;
     for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
       let q = p + 2 * vec2i(x, y); let d = vec2f(L(q + vec2i(1, 0)) - L(q - vec2i(1, 0)), L(q + vec2i(0, 1)) - L(q - vec2i(0, 1)));
       J += vec3f(d.x * d.x, d.y * d.y, d.x * d.y) * exp(-0.2 * f32(x * x + y * y)); } }
-    let dif = J.x - J.y; let r = sqrt(dif * dif + 4.0 * J.z * J.z); let th = 0.5 * atan2(2.0 * J.z, dif) + 0.5 * PI;
+    let dif = J.x - J.y; let r = sqrt(dif * dif + 4.0 * J.z * J.z); let th = 0.5 * atan2(2.0 * J.z, dif + 1e-12) + 0.5 * PI;
     let sure = r / (J.x + J.y + 40.0 * grain * grain + 1e-6);
     var dir = vec2f(cos(th), sin(th)); if (dir.y < 0.0) { dir = -dir; }
     st = vec4f(dir, smoothstep(0.1, 0.6, sure), 0);

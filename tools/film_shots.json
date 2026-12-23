@@ -1,5 +1,10 @@
 [
- { "gbuf": "e84e", "args": ["--path", "still", "--room", "1", "--bright", "-20"], "text": "A webcam. Nothing added." },
- { "gbuf": "e84e", "args": ["--path", "orbit", "--room", "0.35"], "text": "One lamp that is not there." },
- { "gbuf": "bald", "args": ["--frames", "120", "--path", "orbit", "--room", "0.25"], "text": "It goes round the head, and behind it." }
+ { "gbuf": "e84e", "args": ["--path", "still", "--look", "orb", "--room", "1", "--bright", "-20"], "text": "A webcam. Nothing added.", "pingpong": true },
+ { "gbuf": "e84e", "args": ["--path", "orbit", "--look", "bulb", "--room", "0.3"], "text": "One lamp that is not there.", "pingpong": true },
+ { "gbuf": "bald", "args": ["--frames", "210", "--path", "orbit", "--look", "bulb", "--room", "0.2"], "text": "Round the head, and behind it." },
+ { "gbuf": "bald", "args": ["--frames", "120", "--path", "still", "--look", "candle", "--room", "0.12"], "text": "A candle." },
+ { "gbuf": "redhair", "args": ["--frames", "105", "--path", "orbit", "--look", "neon", "--room", "0.3"], "text": "A neon tube." },
+ { "gbuf": "bald", "args": ["--frames", "150", "--path", "still", "--look", "storm", "--room", "0.18"], "text": "A storm outside." },
+ { "gbuf": "bald", "args": ["--frames", "150", "--path", "still", "--look", "bulb", "--room", "0.3", "--balls", "steel@0.3:-0.2:0.2,rubber@0.9:0.12:0.3,glass@2.2:-0.12:0.25"], "text": "Things that fall, bounce and break." },
+ { "gbuf": "redhair", "args": ["--frames", "120", "--path", "pass", "--look", "bulb", "--room", "0.3"], "text": "Before, and after.", "split": true }
 ]

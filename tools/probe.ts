@@ -1,0 +1,8 @@
+// Finds which stage of the engine makes a too-bright spot: tsx tools/probe.ts <gbuf folder> x0,y0,x1,y1 lampx,y,z   prints the brightest value of each picture in that window (at 1280 wide)
+import { device, loadG, sources, readback, LightEngine, FILM } from './host.ts';
+const [dir, win, at] = process.argv.slice(2), [x0, y0, x1, y1] = win.split(',').map(Number); const d = await device(), g = loadG(d, dir), e = new LightEngine(d, sources(), g.w, g.h, { ...FILM }); e.s.roomDim = 0.35;
+for (let i = 0; i < 2; i++) { const q = d.createCommandEncoder(); e.render(q, g.inputs, [{ pos: at.split(',').map(Number) as any, radius: 0.03, rgb: [0.5, 0.32, 0.12] }], g.fovY, g.meta.face); d.queue.submit([q.finish()]); }
+for (const n of ['base', 'albP', 'albR', 'geoP', 'geoR', 'visP', 'visR', 'dirP', 'dirR', 'irrP', 'thick', 'thru', 'strand', 'lamp', 'mul', 'out16', 'glow']) { const t = e.tex(n); if (!t) continue; const b = await readback(d, t), f32 = t.format.includes('32'), a = f32 ? new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4) : new Float16Array(b.buffer, b.byteOffset, b.byteLength / 2), c = t.format.startsWith('r32') || t.format.startsWith('r16') ? 1 : 4, k = t.width / 1280; const m = Array(c).fill(-Infinity), where = Array(c).fill(0); let nan = 0;
+  for (let y = Math.floor(y0 * k); y < Math.min(t.height, y1 * k); y++) for (let x = Math.floor(x0 * k); x < x1 * k; x++) for (let j = 0; j < c; j++) { const v = a[(y * t.width + x) * c + j]; if (!Number.isFinite(v)) nan++; else if (v > m[j]) { m[j] = v; where[j] = `${Math.round(x / k)},${Math.round(y / k)}`; } }
+  console.log(n.padEnd(7), m.map((v, j) => `${v.toPrecision(3)}@${where[j]}`).join('  '), nan ? `NOT FINITE ${nan}` : ''); }
+d.destroy();
