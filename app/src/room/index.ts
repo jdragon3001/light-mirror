@@ -75,10 +75,13 @@ export class RoomModel {
       found.push({ n, d, px, err }); for (const j of idx) if (free[j] && Math.abs(dot(n, at(j)) - d) < 2 * tol(-P[j * 3 + 2])) { free[j] = 0; left--; }
     }
     // Which way is up: the camera is held roughly level, so trust flat things facing up, walls second.
-    const flat = found.filter(f => Math.abs(f.n[1]) > 0.78), upright = found.filter(f => Math.abs(f.n[1]) < 0.5); let up: V3 = [0, 1, 0];
+    // A small patch that does not stand square to a much larger wall is a bump in the depth picture, not a desk.
+    const upright = found.filter(f => Math.abs(f.n[1]) < 0.5), big = [...upright].sort((a, b) => b.px.length - a.px.length)[0], bump = (f: (typeof found)[0]) => !!big && f !== big && f.px.length < big.px.length / 6 && Math.abs(dot(f.n, big.n)) > 0.14 && Math.abs(dot(f.n, big.n)) < 0.99;
+    for (let i = found.length - 1; i >= 0; i--) if (Math.abs(found[i].n[1]) > 0.5 && bump(found[i])) found.splice(i, 1);
+    const flat = found.filter(f => Math.abs(f.n[1]) > 0.78); let up: V3 = [0, 1, 0];
     if (flat.length) { const A = flat.reduce((a, b) => (b.px.length > a.px.length ? b : a)); up = A.n[1] > 0 ? A.n : mul(A.n, -1); let s: V3 = [0, 0, 0]; for (const f of flat) { const m = f.n[1] > 0 ? f.n : mul(f.n, -1); if (dot(m, up) > 0.99) s = mad(s, m, f.px.length); } up = norm(s); }
     // Real walls stand straight up: nudge "up" and the walls to agree when they nearly do.
-    for (let it = 0; it < 3; it++) for (const f of upright) { const k = dot(f.n, up); if (Math.abs(k) < 0.14 || !flat.length) { const share = flat.length ? f.px.length / (f.px.length + flat.reduce((s, q) => s + q.px.length, 0)) : 1; up = norm(mad(up, f.n, -k * share)); } }
+    for (let it = 0; it < 3; it++) for (const f of upright) if (!bump(f)) { const k = dot(f.n, up); if (Math.abs(k) < 0.14 || !flat.length) { const share = flat.length ? f.px.length / (f.px.length + flat.reduce((s, q) => s + q.px.length, 0)) : 1; up = norm(mad(up, f.n, -k * share)); } }
     const planes: Plane[] = []; let nWall = 0, nDesk = 0;
     for (const f of found) {
       let n = f.n; const k = dot(n, up); const c = mul(f.px.reduce((s, j) => add(s, at(j)), [0, 0, 0] as V3), 1 / f.px.length); let name = 'surface';

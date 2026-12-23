@@ -186,10 +186,13 @@ export async function createWorld(): Promise<LiveWorld> {
   const orbGoal = (g: Grip): V3 => { const z = clamp(g.orbAt[2] + (g.now[2] - g.start[2]) * 2.2, -2.5, -0.15), k = z / g.now[2]; return [g.now[0] * k, g.now[1] * k, z]; };
 
   build(model.room.planes.length ? model.room : new RoomModel().add(new Float32Array(144), null, 16, 9, 0.73)); // a guessed desk and floor until the room is seen
+  // In the browser the room is fitted in a worker; in Node (the checks) right here.
+  const fitter = typeof Worker === 'function' && typeof document !== 'undefined' ? new Worker(new URL('../room/worker.ts', import.meta.url), { type: 'module' }) : null; let fitting = false;
+  if (fitter) { fitter.onmessage = e => { fitting = false; build(e.data as Room); }; fitter.onerror = e => { fitting = false; console.warn('room worker', e.message); }; }
   const setBody = (s: Seen) => { view = { f: Math.tan(s.fovY / 2), asp: s.width / s.height }; person = s.cpu && s.person ? { w: s.cpu.w, h: s.cpu.h, d: s.cpu.depth, a: s.cpu.alpha, ...view } : null; };
   return {
-    setRoom(s) { setBody(s); if (s.cpu) build(model.add(s.cpu.roomDepth, s.cpu.roomKnown, s.cpu.w, s.cpu.h, s.fovY)); },
-    setBody, useRoom: build, room: () => room, correctPlane(n, to) { build(model.correct(n, to)); },
+    setRoom(s) { setBody(s); if (!s.cpu || fitting) return; const { roomDepth: depth, roomKnown: known, w: cw, h: ch } = s.cpu; if (fitter) { fitting = true; fitter.postMessage({ depth, known, w: cw, h: ch, fovY: s.fovY }); } else build(model.add(depth, known, cw, ch, s.fovY)); },
+    setBody, useRoom: build, room: () => room, correctPlane(name, to) { if (fitter) fitter.postMessage({ name, to }); else build(model.correct(name, to)); },
     setOrb(p) { if (!orbHolder() && mouse?.id !== 'orb') orb = [...p]; },
     orb: () => ({ pos: [...orb], held: mouse?.id === 'orb' || !!orbHolder() }),
     spawn,

@@ -1,0 +1,11 @@
+// Renders the app's real sounds off line in Chrome and measures them: loudness, brightness, length, stereo side. node tools/hands-physics/sound_test.mjs
+import { chromium } from '../../node_modules/playwright-core/index.mjs';
+const b = await chromium.launch({ channel: 'chrome', headless: true });
+try { const p = await b.newPage(); p.on('console', m => m.type() === 'error' && console.log('page', m.text())); await p.route('**/sound-blank', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html>' })); await p.goto('http://localhost:5131/sound-blank');
+  const rows = await p.evaluate(async () => { const { createSound } = await import('/src/sound/index.ts'); const out = [];
+    const one = async (name, act) => { const c = new OfflineAudioContext(2, 48000 * 1.6, 48000), s = createSound(c); act(s); const a = await c.startRendering(), L = a.getChannelData(0), R = a.getChannelData(1); let peak = 0, el = 0, er = 0, zc = 0; for (let i = 0; i < L.length; i++) { peak = Math.max(peak, Math.abs(L[i]), Math.abs(R[i])); el += L[i] ** 2; er += R[i] ** 2; } const m = L.map((x, i) => x + R[i]), tot = el + er; let acc = 0, end = 0; for (let i = 0; i < L.length && acc < 0.99 * tot; i++) { acc += L[i] ** 2 + R[i] ** 2; end = i; } let d = 0, e = 0; for (let i = 1; i < m.length; i++) { d += (m[i] - m[i - 1]) ** 2; e += m[i] ** 2; } out.push({ name, peak_dB: +(20 * Math.log10(peak || 1e-9)).toFixed(1), bright_Hz: Math.round((Math.sqrt(d / (e || 1)) * 48000) / 6.2832), ms: Math.round(end / 48), side: +((er - el) / (tot || 1)).toFixed(2) }); };
+    const E = (kind, surface, speed, x = 0) => ({ kind, surface, speed, pos: [x, 0, -0.5] });
+    for (const k of ['rubber', 'steel', 'pingpong', 'water', 'glass', 'filament']) for (const s of ['desk', 'wall', 'floor']) await one(`${k} on ${s} 3 m/s`, q => q.hit(E(k, s, 3)));
+    await one('steel on desk 0.5 m/s', q => q.hit(E('steel', 'desk', 0.5))); await one('water bursts', q => q.break(E('water', 'desk', 5))); await one('glass breaks', q => q.break(E('glass', 'desk', 5))); await one('steel, camera-right (shown left)', q => q.hit(E('steel', 'desk', 3, 0.4))); await one('muted', q => { q.setMuted(true); q.hit(E('steel', 'desk', 3)); }); await one('30 at once', q => { for (let i = 0; i < 30; i++) q.hit(E('steel', 'desk', 5)); }); return out; });
+  console.table(rows);
+} finally { await b.close(); }

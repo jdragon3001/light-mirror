@@ -27,11 +27,11 @@ export const gripPoint = (j: V3[], pinch: number, fist: number): V3 => {
   const palm = mean(j, [5, 9, 13, 17, 10, 14, 12, 16]);
   return lerp(lerp(j[4], j[8], 0.5), palm, clamp(0.5 + (fist - pinch) * 0.8, 0, 1));
 };
-/** True left or right from the bent shape: MediaPipe's label assumes a mirrored picture, the bend of the fingers does not. */
+/** Left or right from the bent shape alone. Checked by eye on a real clip: MediaPipe 1.5's own label is right for an unmirrored picture and agrees with this. */
 export function bendSide(j: V3[]): number {
   const n = norm(cross(sub(j[9], j[0]), sub(j[17], j[5]))); // across: index -> little finger
   const curl = TIP.reduce((s, t, i) => s + dot(sub(j[t], j[MCP[i]]), n), 0) / 4;
-  return curl / DEFAULT_PALM; // > 0 left, < 0 right, near 0 unsure
+  return -curl / DEFAULT_PALM; // > 0 left, < 0 right, near 0 unsure
 }
 
 export class HandTrack {
@@ -86,6 +86,9 @@ export class HandTrack {
     const step = this.raw.length > 1 ? clamp((this.raw[this.raw.length - 1].t - this.raw[Math.max(0, this.raw.length - 6)].t) / Math.min(5, this.raw.length - 1), 0.008, 0.07) : 0.033;
     const w = Math.max(0.067, step * 2); // three frames at 30 fps
     let v = fit(tr - w * 0.5, tr + w * 0.5) ?? fit(tr - w, tr) ?? fit(tr - 2 * w, tr) ?? ([0, 0, 0] as V3);
+    // Averaging blunts a throw, and the hand is braking just after it: take the fastest three looks around the moment, plus Valve's 10%.
+    let top = Math.hypot(v[0], v[1]); if (top > 0.4) for (let i = 2; i < this.raw.length; i++) { const m = this.raw[i - 1].t; if (m < tr - 0.09 || m > tr + 0.06 || this.raw[i].t - this.raw[i - 2].t > 0.16) continue; const q = fit(this.raw[i - 2].t, this.raw[i].t); if (q && Math.hypot(q[0], q[1]) > top) { v = q; top = Math.hypot(q[0], q[1]); } }
+    if (top > 0.4) v = mul(v, 1.1);
     // Depth needs a longer look, and a small depth speed is most likely noise.
     const vz = (fit(tr - 0.14, tr + 0.04) ?? v)[2]; v = [v[0], v[1], (vz * vz * vz) / (vz * vz + 0.3 * 0.3)];
     const s = len(v); if (s > 9) v = mul(v, 9 / s);
@@ -122,7 +125,7 @@ export class HandTracker {
     for (const { f, k, d } of pairs) { if (usedF.has(f) || usedT.has(k) || d > 0.12 + 6 * Math.min(0.1, s - k.seen)) continue; usedF.add(f); usedT.add(k); k.push(f.j, this.palm, f.r.score ?? 1, s); }
     for (const f of found) if (!usedF.has(f)) {
       if (this.tracks.length >= 2) { const old = this.tracks.findIndex(k => !usedT.has(k)); if (old < 0) continue; this.tracks.splice(old, 1); }
-      const b = bendSide(f.j), want: 'left' | 'right' = Math.abs(b) > 0.35 ? (b > 0 ? 'left' : 'right') : f.r.handedness === 'Right' ? 'left' : 'right'; // label is for a mirrored picture
+      const b = bendSide(f.j), want: 'left' | 'right' = Math.abs(b) > 0.35 ? (b > 0 ? 'left' : 'right') : f.r.handedness === 'Left' ? 'left' : 'right';
       const side = this.tracks.some(k => k.side === want) ? (want === 'left' ? 'right' : 'left') : want; const k = new HandTrack(side); k.push(f.j, this.palm, f.r.score ?? 1, s); this.tracks.push(k); usedT.add(k);
     }
   }
