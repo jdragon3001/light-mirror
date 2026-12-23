@@ -28,3 +28,11 @@ Not proven. Seen on one clip only, with the older left/right split and small win
 - lamp, dark to middle brightness: strength 1.49 for the camera's 1.45 at 0.35, 1.33 for 1.26 at 0.41, 1.34 for 1.08 at 0.47, 1.30 for 1.00 at 0.53, 1.19 for 1.01 at 0.59. The last three miss the 15% limit. Grain size was within 10% in all five.
 - room at 40%: strength 1.46 for 1.68 at 0.28, inside the limit; grain size 5.9 for 7.2, outside it.
 - Suspected cause of the misses, not shown: noise differs across the picture (this camera's window was noisier than the half the meter saw). The check now holds out every other 128-pixel strip instead of a half. That is an easier test than a separate half, because both sides share the same light and lens.
+
+## Hand-over from clipped to unclipped walls (2026-12-23)
+
+- Fault: the rebuild was decided pixel by pixel, where the camera's curve is steepest, so faint wall texture became speckle and the clipping edge showed as a ring.
+- Now: the lost light is worked out at quarter size, smoothed only within one surface, then applied to the full picture. Small ripples near white are calmed; real lines keep their own colour and contrast.
+- Checked: `checks/c11_wall.ts` (a synthetic warm wall, three times too bright in the middle, fresh noise in each of 40 frames, room at 0.3) passes: colour within 5%, rebuilt patches move at most 0.59 of 255 a frame against 0.45 on average for the plain wall. No lamp and room 1 is still exact on glasses and bald.
+- `tools/camera/steady.ts` on e84e (60 frames, room 0.3): nothing in that clip is clipped, so it says nothing about the rebuild. Its room patches flicker 1.23% (middle patch) after dimming against 0.56% in the camera's own picture; the cause was not separated.
+- Not tested: a real moving clip with a clipped wall.

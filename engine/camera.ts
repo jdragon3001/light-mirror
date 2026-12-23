@@ -115,7 +115,7 @@ export class Camera {
     this.u = g.uniform(64 + 16 * (8 + 17 + 24), 'Cam'); this.smp = g.device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
     for (const n of ['scene', 'clean', 'gain', 'histA', 'histB']) this.t[n] = g.tex(w, h, 'rgba16float', n); for (const n of ['expoA', 'expoB']) this.t[n] = g.tex(1, 1, 'rgba32float', n);
     for (let k = 0; k < 2; k++) { const u = g.uniform(16), lev: Camera['sides'][number]['lev'] = []; g.device.queue.writeBuffer(u, 0, new Float32Array([k, 0, 0, 0])); for (let i = 0, x = w >> 2, y = h >> 2; i < 9 && Math.min(x, y) >= 1; i++, x >>= 1, y >>= 1) lev.push({ c: g.tex(x, y), w: g.tex(i ? 1 : x, i ? 1 : y), out: g.tex(x, y), ow: g.tex(x, y, 'r32float') }); this.sides.push({ u, lev }); }
-    for (const [n, k] of [['full0', 4], ['fullX', 4], ['full1', 8], ['full2', 16], ['full3', 32], ['full4', 64]] as const) this.t[n] = g.tex(w / k, h / k, 'rgba16float', n);
+    for (const [n, k] of [['full0', 4], ['fullX', 4], ['full1', 8], ['full2', 16], ['full3', 32], ['full4', 64], ['gain0', 4], ['lit0', 4], ['gainS', 4], ['litS', 4]] as const) this.t[n] = g.tex(w / k, h / k, 'rgba16float', n);
     this.t.sheet = g.tex(S * COLS, S * ROWS, 'rgba8unorm', 'sheet'); for (const n of ['tileD', 'tileB']) this.t[n] = g.tex(T, T, 'rgba16float', n);
     this.move(); this.grain(tilesOf(this.profile));
     if (typeof document !== 'undefined') { this.worker = new Worker(new URL('./meter.worker.ts', import.meta.url), { type: 'module' }); this.worker.onmessage = e => this.adopt(e.data); }
@@ -129,7 +129,10 @@ export class Camera {
       let low = lev[lev.length - 1].c; for (let i = lev.length - 2; i >= 0; i--) { g.run(enc, 'fill', 'push', { F, smp, srcGeo: lev[i].c, srcAlpha: i ? lev[i].ow : lev[i].w, srcAux: low, outGeo: lev[i].out }, lev[i].c); low = lev[i].out; }
     });
     for (let i = 1; i < 5; i++) g.run(enc, 'bloom', 'down', { smp, src: t['full' + (i - 1)], dst: t['full' + i], b: C }, t['full' + i]);
-    g.run(enc, 'clip', 'main', { smp, C, P: this.sides[0].u, alpha: I.alpha!, pic: t.histA, tintR: this.sides[0].lev[0].out, tintP: this.sides[1].lev[0].out, full: t.full4, outG: t.gain, outL: t.clean }, t.gain);
+    const room = { smp, C, P: this.sides[0].u }, tintR = this.sides[0].lev[0].out;
+    g.run(enc, 'clip', 'rough', { ...room, alpha: I.alpha!, pic: t.histA, tintR, full: t.full4, outT: t.gain0, outW: t.lit0 }, t.gain0);
+    g.run(enc, 'clip', 'smoothOut', { ...room, tintR: t.gain0, tintP: t.lit0, outT: t.gainS, outW: t.litS }, t.gainS);
+    g.run(enc, 'clip', 'main', { ...room, alpha: I.alpha!, pic: t.histA, tintR, tintP: this.sides[1].lev[0].out, gainS: t.gainS, litS: t.litS, outG: t.gain, outL: t.clean }, t.gain);
   }
   destroy() { for (const s of this.sides) for (const l of s.lev) for (const x of Object.values(l)) x.destroy(); this.worker?.terminate(); for (const x of Object.values(this.t)) x.destroy(); this.roomOut?.destroy(); }
   reset() { this.fresh = this.jump = true; }
@@ -150,7 +153,7 @@ export class Camera {
     let e = 0; for (let i = 0; i < n; i++) e += rho ** (2 * i); for (let i = 0; i < n; i++) { const q = rng((this.frame - i) * 7919 + 13); U.set([Math.floor(q() * T), Math.floor(q() * T), rho ** i / Math.sqrt(e), 0], 16 + i * 4); }
     P.sigma.forEach((s, i) => U.set([...s, Math.min(1, Math.max(0, (0.5 - i / 16) / 0.3))], 48 + i * 4)); U.set(this.corners, 116); g.device.queue.writeBuffer(C, 0, U);
     if (isNew) { g.run(enc, 'develop', 'main', { smp, C, color: I.color, hist: t.histB, outL: t.scene, outHist: t.histA }, t.scene); this.unclip(enc, I); this.fresh = false; }
-    if (this.room !== I.roomColor || isNew) { this.room = I.roomColor; if (this.roomOut?.width !== I.roomColor.width || this.roomOut?.height !== I.roomColor.height) { this.roomOut?.destroy(); this.roomOut = g.tex(I.roomColor.width, I.roomColor.height, 'rgba16float', 'roomLight'); } g.run(enc, 'clip', 'room', { smp, C, P: this.sides[0].u, color: I.roomColor, tintR: this.sides[0].lev[0].out, full: t.full4, outL: this.roomOut! }, this.roomOut!); }
+    if (this.room !== I.roomColor || isNew) { this.room = I.roomColor; if (this.roomOut?.width !== I.roomColor.width || this.roomOut?.height !== I.roomColor.height) { this.roomOut?.destroy(); this.roomOut = g.tex(I.roomColor.width, I.roomColor.height, 'rgba16float', 'roomLight'); } g.run(enc, 'clip', 'room', { smp, C, P: this.sides[0].u, color: I.roomColor, tintR: this.sides[0].lev[0].out, full: t.full4, gainS: t.gainS, alpha: I.alpha!, outL: this.roomOut! }, this.roomOut!); }
     if (isNew && I.color.width === this.w && I.color.height === this.h && this.w > S && this.h > S) this.look(enc, I.color);
     return { ...I, color: t.scene, clean: t.clean, roomColor: this.roomOut! };
   }

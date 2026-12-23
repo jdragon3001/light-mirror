@@ -16,6 +16,8 @@
 @group(0) @binding(9) var outW: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(10) var outG: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(11) var outL: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(13) var gainS: texture_2d<f32>;  // smooth log gain, a = how much wall is there
+@group(0) @binding(14) var litS: texture_2d<f32>;   // smooth log light
 @group(0) @binding(12) var<uniform> P: vec4f;       // x: 0 = room, 1 = person
 fn hi(e: vec3f) -> f32 { return max(e.r, max(e.g, e.b)); }
 fn lo(e: vec3f) -> f32 { return min(e.r, min(e.g, e.b)); }
@@ -40,14 +42,41 @@ fn lost(e: vec3f, tint: vec3f, dome: f32) -> vec3f {
 }
 fn soft(uv: vec2f) -> f32 { let e = 0.7 / vec2f(textureDimensions(full)); return 0.25 * (textureSampleLevel(full, smp, uv + e, 0).r + textureSampleLevel(full, smp, uv - e, 0).r + textureSampleLevel(full, smp, uv + vec2f(e.x, -e.y), 0).r + textureSampleLevel(full, smp, uv + vec2f(-e.x, e.y), 0).r); }
 fn capped(c: vec3f) -> vec3f { return c * min(1.0, C.curve.z / max(hi(c), 1e-3)); } // materials need the colour, not the extra brightness
+fn person(uv: vec2f) -> f32 { return textureSampleLevel(alpha, smp, uv, 0).x; }
+fn wall(e: vec3f) -> f32 { return smoothstep(0.3, 0.6, hi(e)); } // dark things in front of a wall take no part in its rebuilding
+// The hand-over from clipped to unclipped is worked out small and soft (quarter size), so camera speckle and thin lines on a wall cannot switch it on and off.
+// outT: log of the lost light, outW: log of the light itself; both times their weight, weight in a.
+@compute @workgroup_size(8, 8) fn rough(@builtin(global_invocation_id) id: vec3u) {
+  let sz = textureDimensions(outT); if (any(id.xy >= sz)) { return; } let mid = (vec2f(id.xy) + 0.5) / vec2f(sz); let r = textureSampleLevel(tintR, smp, mid, 0).rgb; let dome = soft(mid);
+  var g = vec4f(0); var l = vec4f(0);
+  for (var i = 0; i < 16; i++) { let q = mid + (vec2f(f32(i % 4), f32(i / 4)) - 1.5) * 0.25 / vec2f(sz); let e = clamp(toRGB(textureSampleLevel(pic, smp, q, 0).xyz), vec3f(0), vec3f(1));
+    let w = (1.0 - smoothstep(0.05, 0.5, person(q))) * wall(e); g += vec4f(log(lost(e, r, dome)), 1) * w; l += vec4f(log(max(decode(C, e), vec3f(1e-3))), 1) * w; }
+  textureStore(outT, id.xy, g / 16.0); textureStore(outW, id.xy, l / 16.0);
+}
+@compute @workgroup_size(8, 8) fn smoothOut(@builtin(global_invocation_id) id: vec3u) { // tintR: rough gain, tintP: rough light
+  let sz = vec2i(textureDimensions(outT)); let p = vec2i(id.xy); if (any(p >= sz)) { return; } let me = textureLoad(tintP, p, 0); let here = me.rgb / max(me.a, 1e-4); var g = vec4f(0); var l = vec4f(0);
+  for (var y = -5; y <= 5; y++) { for (var x = -5; x <= 5; x++) { let q = p + vec2i(x, y); if (any(q < vec2i(0)) || any(q >= sz)) { continue; }
+    let b = textureLoad(tintP, q, 0); if (b.a < 1e-3) { continue; } let d = lum(b.rgb / b.a - here) / 0.35; // another surface, not another speck
+    let w = exp(-f32(x * x + y * y) / 14.0 - select(0.0, d * d, me.a > 0.01)); g += textureLoad(tintR, q, 0) * w; l += b * w; } }
+  textureStore(outT, p, vec4f(g.rgb / max(g.a, 1e-4), g.a)); textureStore(outW, p, vec4f(l.rgb / max(l.a, 1e-4), l.a));
+}
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let sz = textureDimensions(outG); if (any(id.xy >= sz)) { return; } let uv = (vec2f(id.xy) + 0.5) / vec2f(sz);
-  let e = clamp(toRGB(textureLoad(pic, id.xy, 0).xyz), vec3f(0), vec3f(1)); let r = textureSampleLevel(tintR, smp, uv, 0).rgb; let p = textureSampleLevel(tintP, smp, uv, 0).rgb;
-  // A clipped highlight on a person is half skin, half the colour of the room's light.
-  var tint = mix(r, 0.5 * (r + p), textureSampleLevel(alpha, smp, uv, 0).x * step(0.02, lo(p))); if (lo(r) < 0.02) { tint = p; }
-  let g = lost(e, tint, soft(uv)); textureStore(outG, id.xy, vec4f(g, 1)); textureStore(outL, id.xy, vec4f(capped(decode(C, e) * g), 1));
+  let e = clamp(toRGB(textureLoad(pic, id.xy, 0).xyz), vec3f(0), vec3f(1)); let L = max(decode(C, e), vec3f(1e-3)); let a = person(uv);
+  let G = textureSampleLevel(gainS, smp, uv, 0); let S = textureSampleLevel(litS, smp, uv, 0);
+  // Near clipping the curve is so steep that faint texture reads twice as strong: bring small ripples back down, leave real edges.
+  let d = S.rgb - log(L); let edge = smoothstep(0.12, 0.4, hi(abs(d))); let calm = 0.65 * smoothstep(0.8, 0.95, encode(C, exp(S.rgb)).r) * (1.0 - edge);
+  // A line or corner takes the brightness of the wall around it but only the colour it lost itself.
+  let own = log(lost(e, textureSampleLevel(tintR, smp, uv, 0).rgb, 0.0)); let G1 = mix(G.rgb, vec3f(lum(G.rgb) - lum(own)) + own, edge);
+  var g = exp((G1 + calm * d) * wall(e) * smoothstep(0.0, 0.05, G.a));
+  if (a > 0.02) { // a clipped highlight on a person is half skin, half the colour of the room's light
+    let r = textureSampleLevel(tintR, smp, uv, 0).rgb; let p = textureSampleLevel(tintP, smp, uv, 0).rgb; let tint = select(select(0.5 * (r + p), r, lo(p) < 0.02), p, lo(r) < 0.02);
+    g = mix(g, lost(e, tint, 0.0), smoothstep(0.02, 0.6, a)); }
+  textureStore(outG, id.xy, vec4f(g, 1)); textureStore(outL, id.xy, vec4f(capped(L * g), 1));
 }
 @compute @workgroup_size(8, 8) fn room(@builtin(global_invocation_id) id: vec3u) {
   let sz = textureDimensions(outL); if (any(id.xy >= sz)) { return; } let uv = (vec2f(id.xy) + 0.5) / vec2f(sz);
-  let c = textureLoad(color, id.xy, 0).rgb; textureStore(outL, id.xy, vec4f(capped(undoTone(C, c) * lost(linToSrgb(c), textureSampleLevel(tintR, smp, uv, 0).rgb, soft(uv))), 1));
+  let c = textureLoad(color, id.xy, 0).rgb; let e = linToSrgb(c); let G = textureSampleLevel(gainS, smp, uv, 0);
+  let g = mix(lost(e, textureSampleLevel(tintR, smp, uv, 0).rgb, soft(uv)), exp(G.rgb * wall(e)), smoothstep(0.0, 0.3, G.a) * (1.0 - person(uv))); // behind the person only the filled-in room is known
+  textureStore(outL, id.xy, vec4f(capped(undoTone(C, c) * g), 1));
 }
