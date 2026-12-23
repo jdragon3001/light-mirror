@@ -53,7 +53,8 @@ export function loadG(d: GPUDevice, dir: string): Loaded {
   const rgb4 = (a: Float32Array, k: number) => { const n = a.length / k; const o = new Float16Array(n * 4); for (let i = 0; i < n; i++) { for (let c = 0; c < k; c++) o[i * 4 + c] = a[i * k + c]; } return o; };
   const depthA = f32(path.join(dir, 'depth.f32')), [dw, dh] = size('depth'); const [nw, nh] = size('normal'); const [aw, ah] = size('alpha'); const [pw, ph] = size('parts');
   const parts = fs.readFileSync(path.join(dir, 'parts.u8')); const p0 = new Uint8Array(parts.length * 4), p1 = new Uint8Array(parts.length * 4);
-  parts.forEach((p, i) => { if (p >= 1 && p <= 4) p0[i * 4 + p - 1] = 255; else if (p >= 5 && p <= 8) p1[i * 4 + p - 5] = 255; });
+  if (has('parts_soft.u8')) { const q = fs.readFileSync(path.join(dir, 'parts_soft.u8')); for (let i = 0; i < parts.length; i++) for (let k = 0; k < 4; k++) { p0[i * 4 + k] = q[i * 8 + k]; p1[i * 4 + k] = q[i * 8 + 4 + k]; } }
+  else parts.forEach((p, i) => { if (p >= 1 && p <= 4) p0[i * 4 + p - 1] = 255; else if (p >= 5 && p <= 8) p1[i * 4 + p - 5] = 255; });
   const roomC = has('bg_color.png') ? readImage(path.join(dir, 'bg_color.png')) : color;
   let bd = dw, bh = dh, bz = depthA; if (has('bg_depth.f32')) { bz = f32(path.join(dir, 'bg_depth.f32')); [bd, bh] = size('bg_depth'); }
   const [bnw, bnh] = size('bg_normal'); const bn = has('bg_normal.f32') ? f32(path.join(dir, 'bg_normal.f32')) : null; const rg = new Float16Array(bd * bh * 4);
