@@ -94,7 +94,18 @@ def poly(shape, pts, soft=0):
 def multiclass(rgb, cam):
     r = mp_task('seg').segment(mp_image(np.clip(cam.grab(rgb), 0, 255).astype('u1'))); c = np.stack([m.numpy_view().squeeze() for m in r.confidence_masks], -1).astype('f4')
     c = cv2.resize(c, cam.size); return np.concatenate([cam.back(c[..., :3], flags=cv2.INTER_LINEAR), cam.back(c[..., 3:], flags=cv2.INTER_LINEAR)], -1)
-def find_parts(rgb, alpha, face, cams):
+BONES = [(1, 2, .24), (2, 3, .22), (3, 4, .21)] + [(a, a + 1, .19) for f in (5, 9, 13, 17) for a in (f, f + 1, f + 2)] + [(0, 1, .32), (1, 5, .26), (0, 5, .3), (0, 9, .3), (0, 13, .3), (0, 17, .3), (5, 9, .24), (9, 13, .24), (13, 17, .24)]
+def hand_mask(q, depth, H, W):
+    """How much each pixel belongs to this hand: close to a bone, at a real finger's width, and not far behind that bone (a cheek behind a thumb)."""
+    s = max(np.linalg.norm(q[5] - q[17]), .72 * np.linalg.norm(q[0] - q[9])); out = np.zeros((H, W), 'f4'); x0, y0 = np.maximum((q.min(0) - s * .5).astype(int), 0); x1, y1 = np.minimum((q.max(0) + s * .5).astype(int), (W, H))
+    if x1 <= x0 or y1 <= y0: return out
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype('f4'); best = np.zeros(xx.shape, 'f4')
+    for a, b, r in BONES:
+        d = q[b] - q[a]; t = np.clip(((xx - q[a][0]) * d[0] + (yy - q[a][1]) * d[1]) / max(d @ d, 1e-3), 0, 1); px, py = q[a][0] + t * d[0], q[a][1] + t * d[1]; m = np.clip((r + .05 - np.hypot(xx - px, yy - py) / s) / .06, 0, 1)
+        if depth is not None: m = m * np.clip((.055 - (depth[y0:y1, x0:x1] - depth[np.clip(py, 0, H - 1).astype(int), np.clip(px, 0, W - 1).astype(int)])) / .025, 0, 1)
+        best = np.maximum(best, m)
+    out[y0:y1, x0:x1] = best; return out
+def find_parts(rgb, alpha, face, cams, depth=None):
     H, W = alpha.shape; C = None
     for cam in cams:
         c = multiclass(rgb, cam); w = cam.feather()[..., None]; C = c if C is None else C * (1 - w) + c * w
@@ -111,11 +122,7 @@ def find_parts(rgb, alpha, face, cams):
         lip = poly((H, W), l[OUTER], e * .012); mouth = poly((H, W), l[INNER], e * .008) if np.linalg.norm(l[13] - l[14]) > .04 * e else np.zeros((H, W), 'f4'); lip = np.clip(lip - mouth, 0, 1)
         eye = np.maximum(poly((H, W), l[EYES[0]], e * .008), poly((H, W), l[EYES[1]], e * .008))
         for k, m in ((3, lip), (6, mouth), (2, eye)): P *= 1 - m[..., None]; P[..., k] += m
-    for h in mp_task('hand').detect(mp_image(rgb)).hand_landmarks:
-        q = np.array([[p.x * W, p.y * H] for p in h], 'f4'); s = np.linalg.norm(q[5] - q[17]); m = np.zeros((H, W), np.uint8)
-        for a, b in ((0, 1), (1, 2), (2, 3), (3, 4), (5, 6), (6, 7), (7, 8), (9, 10), (10, 11), (11, 12), (13, 14), (14, 15), (15, 16), (17, 18), (18, 19), (19, 20)): cv2.line(m, tuple(int(v) for v in q[a]), tuple(int(v) for v in q[b]), 255, max(1, int(s * .55)))
-        cv2.fillConvexPoly(m, cv2.convexHull(q[[0, 1, 5, 9, 13, 17]]).astype(np.int32), 255); m = cv2.GaussianBlur(cv2.dilate(m, np.ones((int(s * .2) | 1,) * 2)), (0, 0), s * .06 + .1).astype('f4') / 255
-        P[..., 7] += P[..., 0] * m; P[..., 0] *= 1 - m
+    for h in mp_task('hand').detect(mp_image(rgb)).hand_landmarks: m = hand_mask(np.array([[p.x * W, p.y * H] for p in h], 'f4'), depth, H, W); P[..., 7] += P[..., 0] * m; P[..., 0] *= 1 - m
     return P / np.maximum(P.sum(-1, keepdims=True), 1)
 
 # ---------------------------------------------------------------- depth that agrees with the normals
@@ -236,10 +243,29 @@ def room_layers(rgb, zr, nr, covered, f, gw, gh):
     lowc = cv2.resize(seen, (W // q, H // q), interpolation=cv2.INTER_AREA); lowm = cv2.resize(hc, (W // q, H // q), interpolation=cv2.INTER_NEAREST) > 0
     fill = cv2.resize(spread(lowc, 1 - lowm.astype('f4')), (W, H), interpolation=cv2.INTER_CUBIC); k = cv2.GaussianBlur(cv2.dilate(hc, np.ones((5, 5))).astype('f4'), (0, 0), 2)[..., None]; return bz, bn, np.clip(seen * (1 - k) + fill * k, 0, 255).astype('u1')
 
+def tidy(A, zr, rgb):
+    """The matte's two gross errors, judged by the other network's depth, which knows nothing of who is the person: a hole
+    inside the body at the body's own depth is body (a white collar), unless it shows the same colour as background close by
+    (a loop of hair: that network is too coarse to see through it); a loose speck at the wall's depth is wall."""
+    A = A.copy(); k = np.ones((9, 9), np.uint8); hc, hl, st, _ = cv2.connectedComponentsWithStats((A < .9).astype('u1')); H, W = A.shape
+    for i in range(1, hc):
+        x, y, w, h, n = st[i]
+        if n < 30 or x == 0 or y == 0 or x + w == W or y + h == H: continue
+        q = np.s_[max(0, y - 9):y + h + 9, max(0, x - 9):x + w + 9]; m = hl[q] == i; ring = (cv2.dilate(m.astype('u1'), k) > 0) & ~m; core = m & (A[q] < .5)
+        cx, cy, R = x + w // 2, y + h // 2, int(max(w, h) / 2 + .05 * W); v = np.s_[max(0, cy - R):cy + R, max(0, cx - R):cx + R]; near = (A[v] < .1) & (hl[v] != i)
+        if near.sum() > 60 and core.any() and abs(np.median(rgb[v][near], 0) - np.median(rgb[q][core], 0)).max() < 28: continue
+        if ring.any() and np.median(zr[q][core if core.any() else m]) < 1.06 * np.median(zr[q][ring]): A[q][m] = 1
+    pc, pl, st, _ = cv2.connectedComponentsWithStats((A > .1).astype('u1'))
+    if pc > 2:
+        big = 1 + st[1:, 4].argmax(); body = np.median(zr[pl == big])
+        for i in range(1, pc):
+            if i != big and st[i, 4] < .05 * st[big, 4] and np.median(zr[pl == i]) > 1.12 * body: A[(cv2.dilate((pl == i).astype('u1'), k) > 0) & (pl != big)] = 0
+    return A
+
 def assemble(s):
     H, W = s['A'].shape; f, A, N, face = s['f'], s['A'], s['N'], s['face']; t0 = time.time(); zr = s['zr']
     if 'Zp' in s: Z = s['Zp']
-    else: Z, scale = person_depth(s); Z = Z * scale; zr = zr * scale
+    else: A = s['A'] = tidy(A, zr, s['rgb']); Z, scale = person_depth(s); Z = Z * scale; zr = zr * scale
     Z = np.where(A > .3, Z, zr)
     gs = min(1., 1280 / W); gw, gh = round(W * gs), round(H * gs); small = lambda a: a if gs == 1 else cv2.resize(a, (gw, gh), interpolation=cv2.INTER_AREA)
     Zg, Ng, Ag, fg = small(Z), small(N), small(A), f * gs; Ng = Ng / (np.linalg.norm(Ng, axis=-1, keepdims=True) + 1e-6)
@@ -247,7 +273,7 @@ def assemble(s):
     room = s.get('room') or room_layers(s['rgb'], zr, s['nr'], A > .02, fg, gw, gh); s['note']['room'] = round(time.time() - t0, 2)
     bz, bn, bc = push_back(room[0], Ag > .5, Zg), room[1], room[2]
     on = Ag > .5; depth = np.where(on, Zg, bz); normal = np.where(on[..., None], Ng, bn)
-    parts = s['parts'] if 'parts' in s else find_parts(s['rgb'], A, face, s['cams'])
+    parts = s['parts'] if 'parts' in s else find_parts(s['rgb'], A, face, s['cams'], Z)
     if gs < 1: parts = np.concatenate([cv2.resize(parts[..., :4], (gw, gh), interpolation=cv2.INTER_AREA), cv2.resize(parts[..., 4:], (gw, gh), interpolation=cv2.INTER_AREA)], -1)
     pose = None
     if face is not None:

@@ -29,14 +29,14 @@ async function boot() {
   const L = adapter.limits, feats = ['float32-filterable', 'timestamp-query', 'shader-f16'].filter(f => adapter.features.has(f)) as GPUFeatureName[];
   const device = await adapter.requestDevice({ requiredFeatures: feats, requiredLimits: { maxStorageTexturesPerShaderStage: Math.min(8, L.maxStorageTexturesPerShaderStage), maxSampledTexturesPerShaderStage: Math.min(24, L.maxSampledTexturesPerShaderStage), maxBufferSize: L.maxBufferSize, maxStorageBufferBindingSize: L.maxStorageBufferBindingSize, maxStorageBuffersPerShaderStage: Math.min(10, L.maxStorageBuffersPerShaderStage) } });
   let gone = false; device.lost.then(i => { if (!gone && i.reason !== 'destroyed') { gone = true; view.gate('The graphics chip restarted. One moment.', 0.5); setTimeout(() => location.reload(), 1500); } }); device.onuncapturederror = e => console.error('GPU', e.error.message);
-  const screen = new Screen(device, canvas, SHADERS); let eyes: Perception; const video = document.createElement('video'); video.muted = true; video.playsInline = true;
+  const screen = new Screen(device, canvas, SHADERS); let eyes: Perception, halted = false; const video = document.createElement('video'); video.muted = true; video.playsInline = true;
   if (q.has('gbuf')) eyes = await (await import('./gbufSource.ts')).gbufSource(device, `/data/gbuf/${q.get('gbuf')}`);
   else {
     const P = await import('./perception/index.ts'); const loading = P.createPerception(device); let cam = false;
     const tick = setInterval(async () => { const p = await Promise.race([loading, null]); if (!cam) return; if (!p) view.gate('Learning to see you', 0.3); }, 400);
-    try { const s = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 }, facingMode: 'user' }, audio: false }); video.srcObject = s; w.camera = s; await video.play(); cam = true; s.getVideoTracks()[0].onended = () => view.gate('The camera went away. Plug it back in or free it in the other app.', -1, [['Try again', () => location.reload()]]); }
+    try { const s = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 }, facingMode: 'user' }, audio: false }); video.srcObject = s; w.camera = s; await video.play(); cam = true; s.getVideoTracks()[0].onended = () => { halted = true; view.gate('The camera went away. Plug it back in or free it in the other app.', -1, [['Try again', () => location.reload()]]); }; }
     catch (e: any) { clearInterval(tick); const why = e?.name === 'NotAllowedError' ? 'The mirror needs your camera. Allow it from the icon in the address bar. The picture never leaves this Mac.' : e?.name === 'NotReadableError' ? 'Another app is using the camera. Close it, then try again.' : 'No camera found. Plug one in, or look around with the sample.'; return view.gate(why, -1, [['Try again', () => location.reload()], ['Use the sample', () => (location.search = '?gbuf=sample')]]); }
-    eyes = await loading; clearInterval(tick); eyes.start(video);
+    eyes = await loading; clearInterval(tick); eyes.start(video); (eyes as any).onhalt = (again: () => void) => { halted = true; view.gate('The camera stopped. Click to start it again.', -1, [['Start the camera', () => { halted = false; view.gate('Starting the camera', 0.5); frames = 0; again(); }]]); };
     import('./hands/index.ts').then(async m => { hands = await m.createHands(); hands.start(video, 0.73); }).catch(e => console.warn('hands', e));
   }
   import('./physics/index.ts').then(async m => { world = await m.createWorld(); world.on('hit', e => sound?.hit(e)); world.on('break', e => sound?.break(e)); if (seen) world.setRoom(seen); }).catch(e => console.warn('physics', e));
@@ -45,13 +45,13 @@ async function boot() {
   let engine: LightEngine | null = null, bodyId = -1, lastRoom = 0, last = performance.now(), shown = 0, busy = 0, slow = 0; const times: number[] = [];
   const frame = (now: number) => {
     requestAnimationFrame(frame); const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    const s = eyes.latest(); if (!s) { view.gate(eyes.label || 'Learning to see you', 0.1 + 0.85 * eyes.progress); return; }
+    const s = eyes.latest(); if (!s) { if (!halted) view.gate(eyes.label || 'Learning to see you', 0.1 + 0.85 * eyes.progress); return; }
     if (busy > 2) return; // let the graphics chip catch up rather than queue delay
     seen = s; if (!engine || engine.w !== s.width || engine.h !== s.height) engine = new LightEngine(device, SHADERS, s.width, s.height, { ...LIVE });
     if (s.face) head = head.map((v, i) => v + ((s.face!.origin[i] - (i === 2 ? 0.07 : 0)) - v) * Math.min(1, dt * 6)) as V3;
     if (world && now - lastRoom > 1500) { lastRoom = now; world.setRoom(s); }
     if (world && s.id !== bodyId) { bodyId = s.id; world.setBody(s); }
-    handStates = hands?.update(s.time || now) ?? []; move(dt); world?.step(dt, handStates);
+    handStates = hands?.update(s.time || now) ?? []; if ('setHands' in eyes) (eyes as any).setHands(handStates); move(dt); world?.step(dt, handStates);
     const o = world?.orb(); if (o?.held && held !== 'orb') { goal = [...o.pos]; orb = [...o.pos]; auto = false; }
     const l = LOOKS.find(l => l.id === ui.look)!, t = now / 1000; lamps = l.make(orb, t, l.power * 2 ** ui.bright, colorTouched || !l.color ? hue(ui.warm) : l.color, head);
     for (const f of world?.orbs() ?? []) if (lamps.length < 4) lamps.push({ pos: f.pos, radius: f.radius, rgb: f.rgb });
@@ -60,7 +60,7 @@ async function boot() {
     if (ui.space) screen.room(enc, orbit, dt, s, engine.output, s.inputs.roomColor, engine.tex('geoP'), engine.tex('geoR'), engine.tex('dirR'), engine.tex('albR'), engine.s.roomDim, [...lamps.map(l => ({ pos: l.pos, r: l.radius, c: l.rgb.map(v => Math.min(1, 0.4 + v)) as V3 })), ...props.map(p => ({ pos: p.pos, r: p.radius, c: p.color }))], world?.planes().map(p => p.polygon) ?? []);
     else screen.mirror(enc, engine.output, shown);
     const t0 = performance.now(); busy++; device.queue.submit([enc.finish()]); device.queue.onSubmittedWorkDone().then(() => { busy--; const ms = performance.now() - t0; slow = slow * 0.95 + ms * 0.05; });
-    if (!frames) view.gate('', 1); frames++; times.push(now); while (times[0] < now - 1000) times.shift(); fps = times.length;
+    if (!frames && !halted) view.gate('', 1); frames++; times.push(now); while (times[0] < now - 1000) times.shift(); fps = times.length;
     if (q.has('stats')) view.stats(`${fps} fps  gpu ${slow.toFixed(1)} ms\n` + Object.entries(eyes.stats()).map(([k, v]) => `${k} ${v.toFixed(1)}`).join('  '));
   };
   requestAnimationFrame(frame);

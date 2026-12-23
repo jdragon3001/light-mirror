@@ -1,10 +1,11 @@
-// Presses every control as a person would and proves each one changes what it should. node tools/check_controls.mjs [url]
+// Presses every control as a person would and proves each one changes what it should. node tools/check_controls.mjs [url] [camera]
+// With 'camera' only the camera rules run. The camera is Chrome's own fake one, never the real webcam; the shape networks are left out.
 import { chromium } from 'playwright-core';
 const url = process.argv[2] ?? 'http://localhost:5131/?gbuf=synth';
-const b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=metal', '--enable-unsafe-webgpu'] });
+const b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=metal', '--enable-unsafe-webgpu', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
 const p = await b.newPage({ viewport: { width: 1280, height: 720 } }); const errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('console', m => m.type() === 'error' && errs.push(m.text()));
 const rows = []; const ok = (n, v, d = '') => { rows.push([n, !!v, d]); console.log(`${v ? 'pass' : 'FAIL'}  ${n}  ${d}`); };
-try {
+if (process.argv[3] !== 'camera') try {
   await p.goto(url); await p.waitForFunction(() => window.mirror?.state().frames > 10, null, { timeout: 40000 });
   const st = () => p.evaluate(() => ({ ...window.mirror.state(), ui: { ...window.mirror.ui }, cam: window.mirror.cam() })), wait = ms => p.waitForTimeout(ms), far = (a, c) => Math.hypot(...a.map((v, i) => v - c[i]));
   let a = await st(); await p.mouse.move(400, 300); await p.mouse.down(); await p.mouse.move(420, 300, { steps: 3 }); await p.mouse.move(300, 250, { steps: 5 }); await wait(900); let c = await st(); await p.mouse.up(); ok('drag moves the light', far(a.orb, c.orb) > 0.03 && !c.auto, far(a.orb, c.orb).toFixed(2) + ' m');
@@ -25,5 +26,30 @@ try {
   c = await st(); ok('R resets the lamp', c.ui.look === 'orb' && c.ui.bright === 0 && c.auto); if (c.ui.space) await p.keyboard.press('v');
   await p.keyboard.press('m'); c = await st(); ok('M mutes', c.ui.muted); await p.keyboard.down('b'); await wait(60); c = await st(); ok('B compares', c.ui.compare); await p.keyboard.up('b'); c = await st(); ok('B lets go', !c.ui.compare);
   await p.keyboard.press('?'); ok('? shows the keys', await p.locator('#keys.on').count()); ok('no console errors', !errs.length, [...new Set(errs)].slice(0, 4).join(' | '));
-} catch (e) { ok('run finished', false, e.message); } finally { await b.close(); }
+} catch (e) { ok('run finished', false, e.message); }
+await p.close(); await camera().catch(e => ok('camera rules finished', false, e.message)); await b.close();
 process.exit(rows.every(r => r[1]) ? 0 : 1);
+
+/** The camera may be opened again by the page only while the person has it on. `die()` freezes the feed while its track still says "live". */
+async function camera() {
+  const STOPPED = 'The camera stopped. Click to start it again.', gate = q => q.evaluate(() => document.querySelector('#gate').classList.contains('off') ? '' : document.querySelector('#gate p').textContent), calls = q => q.evaluate(() => window.cam.calls);
+  const open = async () => {
+    const c = await b.newContext({ viewport: { width: 1280, height: 720 }, permissions: ['camera'] }), q = await c.newPage();
+    await q.route(/perception\/worker\.ts|assets\/worker-/, r => r.fulfill({ contentType: 'text/javascript', headers: { 'Cross-Origin-Embedder-Policy': 'credentialless', 'Cross-Origin-Resource-Policy': 'same-origin' }, body: "onmessage = e => { if (e.data.kind === 'boot') postMessage({ kind: 'ready', nets: [{ w: 512, h: 512 }] }); };" }));
+    await q.addInitScript(() => { const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); const cam = (window.cam = { calls: 0, born: true, now: null, on: () => cam.now?.track.readyState === 'live' });
+      navigator.mediaDevices.getUserMedia = async o => { cam.calls++; const s = await real(o), v = document.createElement('video'); v.muted = true; v.srcObject = s; await v.play(); const k = document.createElement('canvas'); k.width = 640; k.height = 360; const x = k.getContext('2d'), me = { alive: cam.born }; let n = 0; const draw = () => { x.drawImage(v, 0, 0, 640, 360); x.fillRect(n++ % 640, 0, 9, 9); }; draw(); setInterval(() => me.alive && draw(), 33);
+        const out = k.captureStream(30); me.track = out.getVideoTracks()[0]; me.stream = out; const stop = me.track.stop.bind(me.track); me.track.stop = () => { stop(); s.getTracks().forEach(t => t.stop()); }; cam.now = me; return out; }; });
+    await q.goto(url.split('?')[0]); await q.waitForFunction(() => window.perception?.stats().asked > 0, null, { timeout: 60000 }); return q; };
+  const until = (q, f, a) => q.waitForFunction(f, a, { timeout: 60000 }).then(() => true, () => false), asks = q => until(q, t => !document.querySelector('#gate').classList.contains('off') && document.querySelector('#gate p').textContent === t, STOPPED), die = (q, all = false) => q.evaluate(all => { window.cam.now.alive = false; if (all) window.cam.born = false; }, all);
+  const hide = (q, h) => q.evaluate(h => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => h }); document.dispatchEvent(new Event('visibilitychange')); }, h);
+
+  let q = await open(); await die(q); ok('camera: a dead feed is opened again', await until(q, () => window.cam.calls === 2 && window.perception.stats().reopened === 1) && await q.evaluate(() => window.cam.on()));
+  await die(q, true); ok('camera: gives up and asks', await asks(q), await gate(q)); const n = await calls(q); await q.waitForTimeout(6000); ok('camera: three tries at most, then off', n === 4 && await calls(q) === 4 && !await q.evaluate(() => window.cam.on()), `${n - 1} tries`);
+  await q.evaluate(() => (window.cam.born = true)); await q.getByText('Start the camera').click(); ok('camera: a click starts it', await until(q, () => window.cam.calls === 5 && window.cam.on() && document.querySelector('#gate p').textContent !== 'The camera stopped. Click to start it again.')); await q.waitForTimeout(5000); ok('camera: stays on after the click', await calls(q) === 5); await q.context().close();
+
+  q = await open(); await hide(q, true); await die(q); await q.waitForTimeout(6000); ok('camera: not opened while the page is hidden', await calls(q) === 1); await hide(q, false); ok('camera: asks after the page was hidden', await asks(q) && await calls(q) === 1); await q.context().close();
+  q = await open(); await q.context().clearPermissions(); await q.evaluate(() => { navigator.permissions.query = async () => ({ state: 'denied' }); }); await die(q); ok('camera: not opened without permission', await asks(q) && await calls(q) === 1); await q.context().close();
+  q = await open(); await q.evaluate(() => { window.cam.now.alive = false; window.cam.now.track.dispatchEvent(new Event('ended')); }); await q.waitForTimeout(8000); ok('camera: not opened after it was unplugged', await calls(q) === 1 && /went away/.test(await gate(q)), await gate(q)); await q.context().close();
+  q = await open(); await q.evaluate(() => window.perception.stop()); await die(q); await q.waitForTimeout(8000); ok('camera: not opened after stop', await calls(q) === 1); await q.context().close();
+  q = await open(); await die(q); await q.goto(url.split('?')[0] + '?gbuf=synth'); await q.waitForTimeout(8000); ok('camera: never touched with the sample', await calls(q) === 0); await q.context().close();
+}

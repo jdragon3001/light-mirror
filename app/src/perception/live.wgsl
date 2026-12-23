@@ -19,6 +19,7 @@ struct Live {
 @group(0) @binding(9) var o8: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(10) var p8: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(11) var<uniform> S: vec4f;
+@group(0) @binding(12) var<uniform> J: array<vec4f, 43>; // hands in the newest picture. [0]: how many, width / height. Then 21 points each: uv
 
 fn lin(x: vec3f) -> vec3f { return select(pow((x + 0.055) / 1.055, vec3f(2.4)), x / 12.92, x <= vec3f(0.04045)); }
 fn inCrop(uv: vec2f) -> vec2f { return (uv - L.crop.xy) / L.crop.zw; }
@@ -61,9 +62,20 @@ fn differ(p: vec2f, m: vec2f, px: vec2f) -> f32 { var e = 0.0; // 5 x 5 patch, c
 @compute @workgroup_size(8, 8) fn carry(@builtin(global_invocation_id) id: vec3u) {
   let sz = textureDimensions(o16); if (any(id.xy >= sz)) { return; } let uv = (vec2f(id.xy) + 0.5) / vec2f(sz); let g = textureSampleLevel(a, smp, uv + textureSampleLevel(d, smp, uv, 0).xy, 0); textureStore(o16, id.xy, vec4f(normalize(g.xyz + vec3f(0, 0, 1e-5)), g.w));
 }
-// a, b = key parts, d = flow -> o8, p8
+// Bones of a hand: from, to, radius in palm widths. Real finger widths: a wide stroke would reach the cheek behind a thumb.
+const BONES = array<vec3f, 24>(vec3f(1, 2, .24), vec3f(2, 3, .22), vec3f(3, 4, .21), vec3f(5, 6, .19), vec3f(6, 7, .19), vec3f(7, 8, .19), vec3f(9, 10, .19), vec3f(10, 11, .19), vec3f(11, 12, .19), vec3f(13, 14, .19), vec3f(14, 15, .19), vec3f(15, 16, .19), vec3f(17, 18, .19), vec3f(18, 19, .19), vec3f(19, 20, .19),
+  vec3f(0, 1, .32), vec3f(1, 5, .26), vec3f(0, 5, .3), vec3f(0, 9, .3), vec3f(0, 13, .3), vec3f(0, 17, .3), vec3f(5, 9, .24), vec3f(9, 13, .24), vec3f(13, 17, .24));
+// How much this spot belongs to a hand: close to a bone, and not far behind it. c = geometry on the newest picture
+fn handAt(uv: vec2f, z: f32) -> f32 {
+  var best = 0.0; let k = vec2f(J[0].y, 1); let p = uv * k;
+  for (var h = 0; h < i32(J[0].x); h++) { let o = 1 + h * 21; let s = max(distance(J[o + 5].xy * k, J[o + 17].xy * k), 0.72 * distance(J[o].xy * k, J[o + 9].xy * k)); if (distance(p, J[o + 9].xy * k) > 3.2 * s) { continue; }
+    for (var i = 0; i < 24; i++) { let b = BONES[i]; let A = J[o + i32(b.x)].xy * k; let d = J[o + i32(b.y)].xy * k - A; let q = A + d * clamp(dot(p - A, d) / max(dot(d, d), 1e-8), 0.0, 1.0); let m = clamp((b.z + 0.05 - distance(p, q) / s) / 0.06, 0.0, 1.0);
+      if (m > best) { best = max(best, m * clamp((0.055 - (z - textureSampleLevel(c, smp, q / k, 0).w)) / 0.025, 0.0, 1.0)); } } }
+  return best;
+}
+// a, b = key parts, c = geometry on the newest picture, d = flow -> o8, p8
 @compute @workgroup_size(8, 8) fn carryParts(@builtin(global_invocation_id) id: vec3u) {
-  let sz = textureDimensions(o8); if (any(id.xy >= sz)) { return; } let uv = (vec2f(id.xy) + 0.5) / vec2f(sz); let q = uv + textureSampleLevel(d, smp, uv, 0).xy; textureStore(o8, id.xy, textureSampleLevel(a, smp, q, 0)); textureStore(p8, id.xy, textureSampleLevel(b, smp, q, 0));
+  let sz = textureDimensions(o8); if (any(id.xy >= sz)) { return; } let uv = (vec2f(id.xy) + 0.5) / vec2f(sz); let q = uv + textureSampleLevel(d, smp, uv, 0).xy; var A = textureSampleLevel(a, smp, q, 0); var B = textureSampleLevel(b, smp, q, 0); let h = handAt(uv, textureSampleLevel(c, smp, uv, 0).w); B.a = A.r * h; A.r *= 1.0 - h; textureStore(o8, id.xy, A); textureStore(p8, id.xy, B);
 }
 
 // a = camera frame as sent -> o16 linear light
@@ -126,16 +138,16 @@ fn differ(p: vec2f, m: vec2f, px: vec2f) -> f32 { var e = 0.0; // 5 x 5 patch, c
 // a = geometry -> o32 = its metres
 @compute @workgroup_size(8, 8) fn split(@builtin(global_invocation_id) id: vec3u) { if (any(id.xy >= textureDimensions(o32))) { return; } textureStore(o32, id.xy, vec4f(textureLoad(a, id.xy, 0).w)); }
 
-// a = class shares (hair, body skin, face skin, cloth), b = drawn face shapes (lips, eyes, mouth), c = other share, d = drawn hands and the area round the eyes; o8, p8 = parts
+// a = class shares (hair, body skin, face skin, cloth), b = drawn face shapes (lips, eyes, mouth), c = other share, d = the area round the eyes; o8, p8 = parts
 @compute @workgroup_size(8, 8) fn parts(@builtin(global_invocation_id) id: vec3u) {
   let sz = textureDimensions(o8); if (any(id.xy >= sz)) { return; }
   let uv = (vec2f(id.xy) + 0.5) / vec2f(sz); let q = inCrop(uv);
   var k = vec4f(0); var x = 0.0; let r = 0.5 / vec2f(textureDimensions(a));
   for (var i = 0; i < 4; i++) { let o = q + r * vec2f(select(-1.0, 1.0, (i & 1) == 1), select(-1.0, 1.0, i > 1)); k += textureSampleLevel(a, smp, o, 0) * 0.25; x += textureSampleLevel(c, smp, o, 0).x * 0.25; }
   k = pow(k, vec4f(1.6)); x = pow(x, 1.6); let t = 1.0 / max(k.x + k.y + k.z + k.w + x, 1e-3); k *= t; x *= t;
-  let m = textureSampleLevel(b, smp, uv, 0); let lips = m.r * (1.0 - m.b); let mouth = m.b; let eye = m.g; let keep = (1.0 - lips) * (1.0 - mouth) * (1.0 - eye); let dr = textureSampleLevel(d, smp, uv, 0); let hand = dr.r; let near = dr.g; let skin = k.y + k.z;
-  textureStore(o8, id.xy, vec4f(skin * (1.0 - hand) * keep, k.x * keep, eye, lips));
-  textureStore(p8, id.xy, vec4f((k.w + x * (1.0 - near)) * keep, x * near * keep, mouth, skin * hand * keep));
+  let m = textureSampleLevel(b, smp, uv, 0); let lips = m.r * (1.0 - m.b); let mouth = m.b; let eye = m.g; let keep = (1.0 - lips) * (1.0 - mouth) * (1.0 - eye); let dr = textureSampleLevel(d, smp, uv, 0); let near = dr.g; let skin = k.y + k.z;
+  textureStore(o8, id.xy, vec4f(skin * keep, k.x * keep, eye, lips));
+  textureStore(p8, id.xy, vec4f((k.w + x * (1.0 - near)) * keep, x * near * keep, mouth, 0.0));
 }
 
 // The empty room. a = linear frame, b = matte, c = room so far (w: how well known); o16 = room

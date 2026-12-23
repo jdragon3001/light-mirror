@@ -35,7 +35,7 @@ def run(src, out, fov=None, limit=0):
     say = lambda *a: print(*a, flush=True); states = []
     for i, im in enumerate(rgb):
         s = G.understand(im, fov, face=faces[i], lock=None if lock is None else lock[i], room=i % max(1, n // 12) == 0 or i == n - 1); z, scale = G.person_depth(s); s['scale_seen'] = scale
-        np.savez(f'{tmp}/{i:04d}.npz', A=(s['A'] * 65535).astype('u2'), N=s['N'].astype('f2'), Z=z.astype('f4'), P=(G.find_parts(im, s['A'], faces[i], s['cams']) * 255).astype('u1')); states.append({k: s[k] for k in ('f', 'zr', 'nr', 'note', 'scale_seen')})
+        np.savez(f'{tmp}/{i:04d}.npz', A=(s['A'] * 65535).astype('u2'), N=s['N'].astype('f2'), Z=z.astype('f4'), P=(G.find_parts(im, s['A'], faces[i], s['cams'], z * scale) * 255).astype('u1')); states.append({k: s[k] for k in ('f', 'zr', 'nr', 'note', 'scale_seen')})
         if i % 10 == 0: say(f'seen {i + 1} of {n}', s['note'])
     load = lambda i: (lambda q: (q['A'].astype('f4') / 65535, q['N'].astype('f4'), q['Z'], q['P'].astype('f4') / 255))(np.load(f'{tmp}/{i:04d}.npz'))
     # room: median over the clip, person taken out
