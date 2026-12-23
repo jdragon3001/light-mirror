@@ -19,7 +19,7 @@
 fn frameBlock(pl: LensPlane, P: vec3f, L: vec3f) -> f32 {
   let h = dot(P - pl.o, pl.n); let g = dot(L - pl.o, pl.n); if (h > -0.002 || g < 0.004 || h < -0.09) { return 1.0; }
   let X = P + (L - P) * (h / (h - g)); let q = X - pl.o; if (abs(dot(q, pl.x)) > 0.075 || abs(dot(q, pl.y)) > 0.035) { return 1.0; }
-  return 1.0 - 0.96 * smoothstep(0.15, 0.6, textureSampleLevel(parts1, smp, projUV(F, X), 0).y);
+  return 1.0 - textureLoad(specs, vec2i(16, 0), 0).y * smoothstep(0.15, 0.6, textureSampleLevel(parts1, smp, projUV(F, X), 0).y);
 }
 fn propBlock(P: vec3f, L: vec3f) -> f32 {
   var t = 1.0; let d = L - P; let len = length(d); let w = d / len;
@@ -96,9 +96,12 @@ fn vis(P: vec3f, n: vec3f, px: vec2f, person: bool, li: u32) -> f32 {
   let a = textureSampleLevel(alpha, smp, uv, 0).x;
   let n = u32(F.nLights); var vp = vec4f(1); var vr = vec4f(1);
   let gp = textureLoad(geoP, id.xy, 0); let gr = textureLoad(geoR, id.xy, 0);
+  // A network draws the step from a near thing to the wall behind it as a slope a few pixels wide. Nothing is there, and it lies
+  // just behind the near thing, which would shade it black: ask from the near side instead.
+  var near = gr.w; if (a < 0.996) { var far = near; for (var i = 0; i < 4; i++) { let q = textureLoad(geoR, clamp(vec2i(id.xy) + vec2i(vec2f(3.0 * f32(sz.x) / 1280.0) * vec2f(f32(i % 2) * 2.0 - 1.0, f32(i / 2) * 2.0 - 1.0)), vec2i(0), vec2i(sz) - 1), 0).w; if (q > 0.05) { near = min(near, q); far = max(far, q); } } if (far < 1.06 * near) { near = gr.w; } }
   for (var i = 0u; i < min(n, 4u); i++) {
     if (a > 0.004) { vp[i] = vis(viewPos(F, uv, gp.w), normalize(gp.xyz), px, true, i); }
-    if (a < 0.996 && gr.w > 0.05) { vr[i] = vis(viewPos(F, uv, gr.w), normalize(gr.xyz), px + 91.0, false, i); }
+    if (a < 0.996 && gr.w > 0.05) { vr[i] = vis(viewPos(F, uv, near), normalize(gr.xyz), px + 91.0, false, i); }
   }
   textureStore(outP, id.xy, vp); textureStore(outR, id.xy, vr);
 }

@@ -143,7 +143,7 @@ const prep = { F, smp, color: I.clean ?? I.color, bgColor: I.roomColor, alpha: I
 
     // Shadows.
     enc.copyTextureToTexture({ texture: t.specs }, { texture: t.specsOld }, [17, 2]);
-    g.run(enc, 'specs', 'main', { F, smp, parts1: I.parts1, old: t.specsOld, outP: t.specs }, { width: 1, height: 1 } as GPUTexture);
+    g.run(enc, 'specs', 'main', { F, smp, parts1: I.parts1, own: t.own, old: t.specsOld, outP: t.specs }, { width: 1, height: 1 } as GPUTexture);
     g.run(enc, 'shadow', 'main', { F, smp, geoP, geoR, alpha: I.alpha, thick: t.thick, outP: t.visP, outR: t.visR, props: this.uProps, trust: P[0].w, parts1: I.parts1, specs: t.specs }, t.visP);
     const vis: GPUTexture[] = [];
     for (const [raw, geo, hist, keep] of [[t.visP, geoP, t.histP, 'P'], [t.visR, geoR, t.histR, 'R']] as const) {
@@ -173,7 +173,7 @@ const prep = { F, smp, color: I.clean ?? I.color, bgColor: I.roomColor, alpha: I
     g.run(enc, 'copy', 'main', { smp, src: I.roomColor, dst: t.roomSoft }, t.roomSoft);
     g.draw(enc, 'props', { F, smp, geoP, geoR, alpha: I.alpha, room: I.roomColor, roomSoft: t.roomSoft, inst: this.bInst }, t.props, t.props,
       [{ ...this.meshes[0], first: 0, n: balls.length }, { ...this.meshes[1], first: balls.length, n: shards.length }, { ...this.meshes[2], first: balls.length + shards.length, n: rods.length }]);
-    g.run(enc, 'ambient', 'main', { F, smp, geoP, geoR, alpha: I.alpha, props: this.uProps, cover: t.props, fit: t.fit, outM: t.mul }, t.mul);
+    g.run(enc, 'ambient', 'main', { F, smp, color: seen, geoP, geoR, alpha: I.alpha, props: this.uProps, cover: t.props, fit: t.fit, outM: t.mul }, t.mul);
     if (all.length) { g.run(enc, 'over', 'main', { under: t.lamp, top: t.props, dst: t.out16 }, t.out16); enc.copyTextureToTexture({ texture: t.out16 }, { texture: t.lamp }, [this.w, this.h]); }
 
     // Lens and camera.

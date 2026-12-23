@@ -1,6 +1,7 @@
 // What virtual balls take away from the light that was already in the room: soft contact shadows.
 //!include common
 //!include oldlight
+//!include speck
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var smp: sampler;
 @group(0) @binding(2) var geoP: texture_2d<f32>;
@@ -10,6 +11,7 @@
 @group(0) @binding(6) var cover: texture_2d<f32>;  // props picture, a = coverage
 @group(0) @binding(8) var fit: texture_2d<f32>;    // light that was already there (prep.wgsl)
 @group(0) @binding(7) var outM: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(9) var color: texture_2d<f32>;
 fn open(P: vec3f, n: vec3f) -> f32 {
   var o = 1.0; let up = normalize(vec3f(0.0, 1.0, 0.25)); // most rooms are lit from the ceiling
   for (var i = 0u; i < u32(props.n.x); i++) {
@@ -33,5 +35,6 @@ fn open(P: vec3f, n: vec3f) -> f32 {
   // Dimming the room also evens out its light on the person, or the old lamp stays on the wrong cheek.
   let a = textureSampleLevel(alpha, smp, uv, 0).x; let n = normalize(textureSampleLevel(geoP, smp, uv, 0).xyz + vec3f(0, 0, 1e-5));
   let even = mix(vec3f(1), clamp(1.0 / oldLight(fit, n), vec3f(0.4), vec3f(1.5)), 0.85 * clamp(1.0 - F.roomDim, 0.0, 1.0) * a);
+  if (a < 0.02) { m *= speck(color, smp, F, uv); }
   textureStore(outM, id.xy, vec4f(even * (m * (1.0 - textureSampleLevel(cover, smp, uv, 0).a) * F.roomDim), 1));
 }

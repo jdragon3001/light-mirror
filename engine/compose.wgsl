@@ -2,6 +2,7 @@
 //!include common
 //!include material
 //!include lens
+//!include speck
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var smp: sampler;
 @group(0) @binding(2) var geoP: texture_2d<f32>;
@@ -38,19 +39,19 @@ fn lensAt(pl: LensPlane, uv: vec2f) -> vec3f {
 fn lensGlint(pl: LensPlane, uv: vec2f, e: i32) -> vec3f {
   let V = viewPos(F, uv, 1.0); let X = V * (dot(pl.o, pl.n) / dot(V, pl.n)); let c = F.iris[e].xyz + pl.n * EYE_TO_LENS; let v = normalize(-X); var o = vec3f(0);
   let axis = normalize(pl.n + pl.x * 0.07 * sign(dot(c - pl.o, pl.x))); // lenses wrap a little round the face
-  for (var i = 0u; i < min(u32(F.nLights), 4u); i++) { let L = F.lights[i]; if (L.on < 0.5 || dot(L.pos - pl.o, pl.n) < 0.0) { continue; } let l = Light(L.pos, L.radius, L.rgb); let px = -X.z / F.focal;
-    o += (sphere_mirror(X, lens_normal(X, c, axis), v, l, 0.04, 2.0 * px / 0.13 + 0.004) + 0.8 * sphere_mirror(X, normalize(X - (c - axis * 0.085)), v, l, 0.04, 2.0 * px / 0.085 + 0.006)) * vec3f(0.26, 0.31, 0.29); }
+  for (var i = 0u; i < min(u32(F.nLights), 4u); i++) { let L = F.lights[i]; if (L.on < 0.5 || dot(L.pos - pl.o, pl.n) < 0.0) { continue; } let l = Light(L.pos, 0.6 * L.radius, 0.36 * L.rgb); /* a frosted lamp is bright in its middle */ let px = -X.z / F.focal;
+    o += (sphere_mirror(X, lens_normal(X, c, axis), v, l, 0.04, 2.0 * px / 0.13 + 0.05) + 0.8 * sphere_mirror(X, normalize(X - (c - axis * 0.085)), v, l, 0.04, 2.0 * px / 0.085 + 0.06)) * vec3f(0.08, 0.1, 0.09); } // coated lenses mirror well under one part in a hundred
   return o;
 }
 /// Loose hair in the lamp's light, as strands: noise fixed to the head, drawn out along the way the hair runs. 1 on average.
 fn hash2(p: vec2f) -> f32 { let q = fract(p * vec2f(0.1031, 0.1030)); let r = q + dot(q, q.yx + 33.33); return fract((r.x + r.y) * r.x * 43.7); }
 fn grainAt(p: vec2f) -> f32 { let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f); return mix(mix(hash2(i), hash2(i + vec2f(1, 0)), u.x), mix(hash2(i + vec2f(0, 1)), hash2(i + vec2f(1, 1)), u.x), u.y); }
-fn strands(P: vec3f, T: vec3f, px: f32) -> f32 {
+fn strands(P: vec3f, T: vec3f, px: f32, amp: f32) -> f32 {
   let q = P - F.faceO.xyz; let X = select(vec3f(1, 0, 0), F.faceX.xyz, F.faceO.w > 0.0); let Y = select(vec3f(0, 1, 0), F.faceY.xyz, F.faceO.w > 0.0);
   let cell = max(0.0007, 1.5 * px); let p = vec2f(dot(q, X), dot(q, Y)) / cell; let t = normalize(vec2f(dot(T, X), dot(T, Y)) + vec2f(1e-5, 0)); var s = 0.0;
   let r = mat2x2f(0.8, 0.6, -0.6, 0.8); // two grids at an angle, or the grid itself shows
   for (var i = -4; i <= 4; i++) { let c = p + t * f32(i) * 1.2; s += 0.5 * (grainAt(c) + grainAt(r * c * 0.83 + 31.7)); }
-  return exp((s / 9.0 - 0.5) * 6.5) * 0.92;
+  return exp((s / 9.0 - 0.5) * 6.5 * amp) * mix(1.0, 0.92, amp);
 }
 /// Skin relief finer than a webcam can show, about 1 and 2 mm, fixed to the face: 0 on average, about -1..1. Faint, and only a grain: no features.
 fn poreAt(P: vec3f, px: f32) -> f32 {
@@ -59,7 +60,7 @@ fn poreAt(P: vec3f, px: f32) -> f32 {
   let near = smoothstep(1.0, 0.55, px / 0.0010); let far = smoothstep(1.0, 0.55, px / 0.0021);
   return ((grainAt(p / 0.0010) + grainAt(r * p / 0.0008 + 9.1) - 1.0) * near + (grainAt(r * p / 0.0021 + 41.3) - 0.5) * far) * 1.2;
 }
-struct Mat { p0: vec4f, p1: vec4f, thick: f32, thru: vec4f, strand: vec4f, edge: f32, bend: f32, inside: f32, chord: f32, lock: f32 }
+struct Mat { p0: vec4f, p1: vec4f, thick: f32, thru: vec4f, strand: vec4f, edge: f32, bend: f32, inside: f32, chord: f32, lock: f32, grain: f32 }
 /// How much the normals disagree within this pixel's reach (0 = flat). On a thin frame, or where the nose ends in
 /// front of the cheek, only a sliver of the pixel mirrors the lamp, so shine is spread by it (Tokuyoshi and Kaplanyan 2019).
 fn bendAt(uv: vec2f) -> f32 {
@@ -91,8 +92,8 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
     let here = min(m.thru[i], 1.2 * m.thick); let path = max(m.thru[i] - here + here * m.chord / max(m.thick, 1e-4), 0.0005);
     if (hair > 0.02) {
       var hs = s; hs.thickness = path; let seen = smoothstep(0.15, 0.6, m.strand.z); let way = select(s.strandDir, -s.strandDir, dot(s.strandDir, fall) < 0.0); hs.strandDir = mix(fall, way, seen);
-      let h = shade_hair(hs, l); let open = max(v, exp(-path / 0.012) * mix(0.25, 1.35, smoothstep(0.25, 0.75, grainAt(P.xy * 280.0 - F.faceO.xy * 280.0)))); // light also comes through the hair itself, more between locks than through them
-      let g = m.lock * mix(strands(P, hs.strandDir, s.px), 1.0, 0.6 * seen); spec += h.specular * open * hair * g; own += h.diffuse * open * hair * mix(1.0, g, 0.5); }
+      let h = shade_hair(hs, l); let open = max(v, exp(-path / 0.009) * mix(0.25, 1.35, smoothstep(0.25, 0.75, grainAt(P.xy * 280.0 - F.faceO.xy * 280.0)))); // light also comes through the hair itself, more between locks than through them
+      let g = m.lock * mix(strands(P, hs.strandDir, s.px, m.grain), 1.0, 0.6 * seen); spec += h.specular * open * hair * g; own += h.diffuse * open * hair * mix(1.0, g, 0.5); }
     // Cloth fibres and the down on skin stand out from the outline and catch a lamp behind.
     let bare = p1.x * 0.0010 + (skin + p0.w) * 0.0003;
     if (bare > 1e-5 && m.inside < 0.003) {
@@ -131,23 +132,28 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
     // Wisps lie outside the map of parts: they are what the outline beside them is.
     let safe = 3.0 * F.full.y / 720.0; let q = uv - e.xy * e.w * max(safe - e.z / pxM, 0.0) / F.full;
     let x = select(0.05, max(e.z, 0.0), e.w > 0.5); let th = textureSampleLevel(thick, smp, q, 0).x; let chord = select(th, min(th, 0.6 * (sqrt(max(x - 0.0025, 0.0)) + 0.45 * sqrt(min(x + 1e-4, 0.0025)))), e.w > 0.5); // the outer 2.5 mm of hair is loose
-    let p0 = textureSampleLevel(parts0, smp, q, 0); var lock = 1.0; var skinC = ap.rgb;
+    let p0 = textureSampleLevel(parts0, smp, q, 0); var lock = 1.0; var grain = 0.3; var skinC = ap.rgb;
     // What the lens mirrors of the old room is not the colour of the skin behind it, and must not light up with the lamp.
     let pl = lensPlane(F); let ls = lensAt(pl, uv); let peak = textureLoad(fit, vec2i(12, 0), 0);
     if (ls.x > 0.01 && peak.a > 0.5) {
       let T = textureLoad(fit, vec2i(11, 0), 0).rgb * clamp(exp(peak.x) / (1.25 * textureLoad(fit, vec2i(10, 0), 0).x), 0.05, 0.38); let y = lum(ap.rgb) / lum(T); let cool = (ap.b + 0.004) / (ap.r + 0.004) / (T.b / T.r);
       let mirror = max(smoothstep(1.02, 1.35, y), smoothstep(1.25, 1.8, cool) * smoothstep(0.15, 0.4, y)) * ls.x * (1.0 - 0.7 * p0.z);
       skinC = mix(ap.rgb, T * min(y, 0.9), mirror); }
-    if (p0.y > 0.02) { var mean = 0.0; let r = 3.0 * F.full.y / 720.0 / F.full; for (var i = 0; i < 6; i++) { let t = 1.0472 * f32(i); let y = textureSampleLevel(albP, smp, uv + r * vec2f(cos(t), sin(t)), 0); mean += mix(lum(ap.rgb), lum(y.rgb), y.a) / 6.0; }
-      lock = pow(clamp((lum(ap.rgb) + 0.003) / (mean + 0.003), 0.35, 2.5), 1.5); } // locks that are bright in the picture catch the lamp, gaps stay dark
+    var way = vec4f(0); // hairs lie side by side: a direction that its neighbours do not share is camera noise
+    if (p0.y > 0.02) { var t = vec3f(0); let r = i32(2.0 * F.full.y / 720.0) | 1; /* odd steps weighted 1 2 1 cancel a pattern that flips every pixel */ for (var i = 0; i < 9; i++) { let o = vec2i(i % 3 - 1, i / 3 - 1); let w = f32((2 - abs(o.x)) * (2 - abs(o.y))) / 16.0; let d = textureLoad(strand, clamp(vec2i(id.xy) + o * r, vec2i(0), vec2i(sz) - 1), 0); t += vec3f(d.x * d.x - d.y * d.y, 2.0 * d.x * d.y, 1.0) * d.z * w; }
+      let k = length(t.xy); let h = 0.5 * atan2(t.y, t.x + 1e-9); way = vec4f(cos(h), sin(h), k * smoothstep(0.35, 0.8, k / max(t.z, 1e-4)), 0); }
+    if (p0.y > 0.02) { var mean = 0.0; var sq = 0.0; let r = 3.0 * F.full.y / 720.0 / F.full; for (var i = 0; i < 6; i++) { let t = 1.0472 * f32(i); let y = textureSampleLevel(albP, smp, uv + r * vec2f(cos(t), sin(t)), 0); let v = mix(lum(ap.rgb), lum(y.rgb), y.a); mean += v / 6.0; sq += v * v / 6.0; }
+      lock = pow(clamp((lum(ap.rgb) + 0.003) / (mean + 0.003), 0.5, 1.8), 1.1); // locks that are bright in the picture catch the lamp, gaps stay dark
+      grain = clamp(sqrt(max(sq - mean * mean, 0.0)) / (mean + 0.003) * 2.4, 0.18, 0.6); } // no more contrast between strands than the picture itself shows
     c += a * lit(P, normalize(g.xyz), dn, skinC, textureSampleLevel(visP, smp, uv, 0), textureSampleLevel(irrP, smp, uv, 0).rgb,
-      textureSampleLevel(bncP, smp, uv, 0).rgb, Mat(p0, textureSampleLevel(parts1, smp, q, 0), th, textureSampleLevel(thru, smp, q, 0), textureLoad(strand, id.xy, 0), 1.0 - a, bendAt(uv), x, chord, lock));
-    if (ls.x > 0.01) { c += lensGlint(pl, uv, i32(ls.y)) * ls.x * smoothstep(0.0, 0.004, ls.z); }
+      textureSampleLevel(bncP, smp, uv, 0).rgb, Mat(p0, textureSampleLevel(parts1, smp, q, 0), th, textureSampleLevel(thru, smp, q, 0), way, 1.0 - a, bendAt(uv), x, chord, lock, grain));
+    if (ls.x > 0.01) { c += lensGlint(pl, uv, i32(ls.y)) * ls.x * smoothstep(0.0, 0.0015, ls.z); }
   }
   if (a < 0.997) {
+    var wall = 1.0; if (a < 0.02) { wall = speck(albR, smp, F, uv); }
     let g = textureSampleLevel(geoR, smp, uv, 0); let P = viewPos(F, uv, max(g.w, 0.05)); let n = normalize(g.xyz);
-    c += (1.0 - a) * select(vec3f(0), lit(P, n, vec4f(n, 0), ar.rgb, textureSampleLevel(visR, smp, uv, 0), textureSampleLevel(irrR, smp, uv, 0).rgb,
-      textureSampleLevel(bncR, smp, uv, 0).rgb, Mat(vec4f(0), vec4f(0), 0.3, vec4f(1), vec4f(0), 0.0, 0.0, 1.0, 0.3, 1.0)), g.w > 0.05);
+    c += (1.0 - a) * select(vec3f(0), lit(P, n, vec4f(n, 0), ar.rgb * wall, textureSampleLevel(visR, smp, uv, 0), textureSampleLevel(irrR, smp, uv, 0).rgb,
+      textureSampleLevel(bncR, smp, uv, 0).rgb, Mat(vec4f(0), vec4f(0), 0.3, vec4f(1), vec4f(0), 0.0, 0.0, 1.0, 0.3, 1.0, 0.0)), g.w > 0.05);
   }
   // The orb itself, hidden by whatever stands in front of it. Alpha carries it separately for bloom.
   var orb = vec3f(0);

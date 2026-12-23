@@ -44,35 +44,38 @@ fn hueOf(c: vec3f) -> vec3f { return (c + 0.0008) / (lum(c) + 0.0008); }
   let sz = textureDimensions(outP); if (any(id.xy >= sz)) { return; }
   let uv = (vec2f(id.xy) + 0.5) / vec2f(sz); let u = F.full.y / 720.0 / F.full; let a0 = clamp(A(uv), 0.0, 1.0); let C = textureLoad(color, id.xy, 0).rgb;
   // How far out loose hair may reach: 10 pixels of a 720 line picture at hair, 2 elsewhere.
-  var lo = a0; var hi = a0; var out = vec2f(0); var near = a0; var far = a0; var deep = a0;
+  var lo = a0; var hi = a0; var out = vec2f(0); var near = a0; var far = a0; var deep = a0; var body = 0.0;
   for (var i = 0; i < 8; i++) {
     let d = RING[i]; let p = A(uv + d * 2.0 * u); let q = A(uv + d * 5.0 * u); let r = A(uv + d * 10.0 * u);
-    lo = min(lo, p); near = max(near, p); far = max(far, max(p, max(q * 0.95, r * 0.8))); hi = max(hi, max(q, r)); out -= d * (p + q + r); lo = min(lo, q); deep = min(deep, r);
+    lo = min(lo, p); near = max(near, p); far = max(far, max(p, max(q * 0.95, r * 0.8))); hi = max(hi, max(q, r)); out -= d * (p + q + r); lo = min(lo, q); deep = min(deep, r); body = max(body, min(A(uv + d * 9.0 * u), A(uv + d * 16.0 * u)));
   }
   var a = a0; var c = C; var e = vec4f(0, 0, select(-1.0, 1.0, a0 > 0.5), 0);
   if (hi > 0.01 && (a0 < 0.995 || min(lo, deep) < 0.99)) {
     let S = textureSampleLevel(solid, smp, uv, 0).rgb; let R = textureSampleLevel(empty, smp, uv, 0).rgb; out = normalize(out + vec2f(1e-5, 0));
     let hairy = textureSampleLevel(parts0, smp, uv - out * 5.0 * u, 0).y;
     // Where along person..room is this pixel? Only asked where the two differ clearly.
-    let side = vec2f(-out.y, out.x) * 1.2 * u; let Cs = mix(0.34 * C + 0.33 * (textureSampleLevel(color, smp, uv + side, 0).rgb + textureSampleLevel(color, smp, uv - side, 0).rgb), C, hairy); // cloth and skin end in a smooth line
+    let side = vec2f(-out.y, out.x) * 1.2 * u; let Cs = mix(0.34 * C + 0.33 * (textureSampleLevel(color, smp, uv + side, 0).rgb + textureSampleLevel(color, smp, uv - side, 0).rgb), C, 0.5 * hairy); // cloth and skin end in a smooth line
     let D = S - R; let t = dot(Cs - R, D) / max(dot(D, D), 1e-7); let differ = length(D) / (max(lum(S), lum(R)) + 0.01);
     let sure = smoothstep(0.35, 0.8, differ);
     let top = max(near, mix(near, far, hairy)); let low = mix(min(lo, a0), min(deep, lo), hairy); // a wisp may show outside; a gap may open near the edge only
-    let guess = clamp(smoothstep(0.1, 0.94, t), low * 0.98, top);
-    a = mix(a0, guess, sure * mix(0.35, 1.0, hairy));
+    let guess = clamp(smoothstep(0.02, 0.98, t), low * 0.98, top);
+    a = mix(a0, guess, sure * mix(0.3, 0.8, hairy)) * smoothstep(0.35, 0.85, body);  // a crumb that is not joined to the body is camera noise
     // The outline: walk out (or in) to where the matte crosses one half.
     let sgn = select(-1.0, 1.0, a0 > 0.5); var last = a0; var at = 12.0;
     for (var k = 1; k <= 8; k++) { let s = 1.5 * f32(k); let v = A(uv + out * sgn * s * u); if ((v - 0.5) * sgn < 0.0) { at = s - 1.5 * (0.5 - v) / (last - v); break; } last = v; }
     e = vec4f(out, sgn * at * F.full.y / 720.0 * textureSampleLevel(geoP, smp, uv, 0).w / F.focal, 1);
     // Own colour. Brightness: take the room's share out, as far as it can be trusted. Colour: from the solid inside.
-    let Y = (lum(C) - (1.0 - a) * lum(R)) / max(a, 0.1); let ys = lum(S);
-    let y = mix(ys, clamp(Y, ys * 0.35, ys * 1.4 + 0.004), smoothstep(0.1, 0.8, a));
+    let Y = (lum(Cs) - (1.0 - a) * lum(R)) / max(a, 0.1); let ys = lum(S);
+    let y = mix(ys, clamp(Y, ys * 0.35, ys * 1.4 + 0.004), smoothstep(0.2, 0.95, a));
     c = mix(hueOf(S) * y, C, smoothstep(0.93, 0.995, lo));
   }
   // Codec colour noise in dark hair and cloth: steps under about 8 of 255 are not real.
   let p0 = textureSampleLevel(parts0, smp, uv, 0); let p1 = textureSampleLevel(parts1, smp, uv, 0); let k = clamp(p0.y + p1.x, 0.0, 1.0);
   if (k > 0.01 && a > 0.01) {
-    let y = lum(c); let smooth_ = hueOf(textureSampleLevel(broad, smp, uv, 0).rgb) * y; let d = linToSrgb(c) - linToSrgb(smooth_); let d2 = dot(d, d); let noise = mix(0.045, 0.08, p0.y); // hair is close to one colour
+    // A bright wall seen through or round the hair is not the hair's own colour: it must not shine in the lamp's light.
+    let B = textureSampleLevel(broad, smp, uv, 0).rgb; let R = textureSampleLevel(empty, smp, uv, 0).rgb; let D = R - B; let through = smoothstep(0.05, 0.25, dot(c - B, D) / max(dot(D, D), 1e-6)) * smoothstep(1.5, 3.0, lum(R) / (lum(B) + 0.004)) * p0.y;
+    c *= mix(1.0, min(1.0, 1.15 * lum(B) / max(lum(c), 1e-4)), through);
+    let y = lum(c); let smooth_ = hueOf(B) * y; let d = linToSrgb(c) - linToSrgb(smooth_); let d2 = dot(d, d); let noise = mix(0.045, 0.08, p0.y); // hair is close to one colour
     c = mix(c, smooth_ + (c - smooth_) * d2 / (d2 + noise * noise), k);
   }
   textureStore(outP, id.xy, vec4f(max(c, vec3f(0)), a)); textureStore(outA, id.xy, vec4f(a)); textureStore(outE, id.xy, e);
