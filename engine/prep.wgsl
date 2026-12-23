@@ -61,7 +61,12 @@ fn box(id: vec2u, dir: vec2i) { let sz = vec2i(textureDimensions(outW)); if (any
 @compute @workgroup_size(8, 8) fn boxH(@builtin(global_invocation_id) id: vec3u) { box(id.xy, vec2i(1, 0)); }
 @compute @workgroup_size(8, 8) fn boxV(@builtin(global_invocation_id) id: vec3u) { box(id.xy, vec2i(0, 1)); }
 @compute @workgroup_size(8, 8) fn coef(@builtin(global_invocation_id) id: vec3u) {
-  if (any(id.xy >= textureDimensions(outW))) { return; } let t = textureLoad(wide, id.xy, 0); let w = max(t.z, 1e-5); let mu = t.x / w; let v = max(t.y / w - mu * mu, 0.0);
+  if (any(id.xy >= textureDimensions(outW))) { return; } let t = textureLoad(wide, id.xy, 0); let w = max(t.z, 1e-5); let mu = t.x / w; var v = max(t.y / w - mu * mu, 0.0);
+  // Light that falls off evenly across the box is no edge: the mean already follows it. Only what is left over an even slope makes the filter hold on, or it would take the pores along with the slope.
+  let r = boxR(); let hi = vec2i(textureDimensions(wide)) - 1; let p = vec2i(id.xy); var lin = 0.0;
+  for (var k = 0; k < 2; k++) { let d = select(vec2i(0, r), vec2i(r, 0), k == 0); let a1 = textureLoad(wide, clamp(p + d, vec2i(0), hi), 0); let a0 = textureLoad(wide, clamp(p - d, vec2i(0), hi), 0);
+    let s = (a1.x / max(a1.z, 1e-5) - a0.x / max(a0.z, 1e-5)) * step(0.5 * t.z, min(a1.z, a0.z)); lin += s * s / 12.0; }
+  v = max(v - lin, 0.1 * v);
   let a = v / (v + 0.03); let m = smoothstep(0.02, 0.2, t.z); textureStore(outW, id.xy, vec4f(a, (1.0 - a) * mu, 1, 0) * m);
 }
 @compute @workgroup_size(8, 8) fn level(@builtin(global_invocation_id) id: vec3u) {
@@ -270,6 +275,8 @@ fn grad(p: vec2i, s: i32) -> vec2f { // Sobel at step s, in log units per pixel;
       let stubble = smoothstep(0.98, 0.6, lum(alb) / max(lum(tone), 1e-3)) * (1.0 - parts.w);
       shine = mix(1.0, exp(clamp(1.2 * (b.a - around) / (1.0 + pow(0.0025 * exp(-b.a) / 0.03, 2.0)) /* in the dark it is compression blocks, not pores */, -0.9, 0.4)) * (1.0 - 0.7 * stubble), own); }
   }
+  // The sheen of cloth sits on the same threads that show in the picture: bright thread, bright sheen. A flat sheen would lay a film over the weave.
+  let cloth = textureSampleLevel(parts1, smp, uv, 0).x; if (cloth > 0.02) { var around = b.a; for (var i = 0; i < 8; i++) { let t = 0.7854 * f32(i); let r = select(1.5, 3.0, i % 2 == 1); around += L(p + vec2i(round(r * vec2f(cos(t), sin(t))))); } shine *= mix(1.0, exp(clamp(b.a - around / 9.0, -1.2, 0.6)), cloth); }
   textureStore(outP, id.xy, vec4f(cap(alb), a));
 
   // Relief: dark is deep. A dip of h millimetres darkens by about h / 0.6 in log light. Grain is told from

@@ -103,7 +103,7 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
       let h = shade_eye(s, l, e); spec += h.specular * v * eye; own += h.diffuse * v * eye * 0.35;
     }
     if (p0.w > 0.02) { spec += shade_lips(s, l).specular * v * p0.w; }
-    if (p1.x > 0.02) { spec += shade_cloth(s, l).specular * v * p1.x; }
+    if (p1.x > 0.02) { spec += shade_cloth(s, l).specular * v * p1.x * 2.0 * nd.w; }
     if (p1.y > 0.02) { spec += shade_frame(s, l).specular * v * p1.y * 0.15; } // the shape seen here is the face behind; a round bar mirrors the lamp in a thin line only
     if (p1.z > 0.02) { spec += shade_teeth(s, l).specular * v * p1.z; }
     if (other > 0.02) { spec += shade_room(s, l).specular * v * other; }
