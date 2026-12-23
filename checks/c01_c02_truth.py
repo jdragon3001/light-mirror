@@ -17,7 +17,7 @@ for s in subs:
         shape = f'{R}/data/gbuf/truth_{s}'
         if not os.path.exists(shape + '/meta.json'): subprocess.run([R + '/.venv/bin/python', R + '/tools/gbuffer.py', t.dir + '/color.png', shape], check=True, cwd=R)
     L = t.lamps['lamps']; tl = [t.lamp(i) for i in range(24)]; k = [.45 / max(np.percentile(x.mean(-1)[al > .9], 90), 1e-6) for x in tl]; k = [min(x, 40 * min(k)) for x in k]
-    out = f"{R}/out/checks/{s}{'_m' if meas else ''}"; os.makedirs(out, exist_ok=True); json.dump(dict(dim=DIM, lamps=[dict(id=i, pos=[-l['pos'][0], *l['pos'][1:]] if bad else l['pos'], radius=l['radius'], rgb=[k[i]] * 3) for i, l in enumerate(L)]), open(out + '/jobs.json', 'w'))
+    out = f"{R}/out/checks/{s}{'_m' if meas else ''}"; os.makedirs(out, exist_ok=True); json.dump(dict(dim=DIM, lamps=[dict(id=i, pos=[-l['pos'][0], *l['pos'][1:]] if bad else l['pos'], radius=l['radius'], rgb=[float(k[i])] * 3) for i, l in enumerate(L)]), open(out + '/jobs.json', 'w'))
     subprocess.run(['npx', 'tsx', 'tools/lampdump.ts', shape, out + '/jobs.json', out], check=True, cwd=R)
     pos = t.position(); P = np.gradient(pos, axis=(0, 1)); nd = np.cross(P[0], P[1]); nd /= np.linalg.norm(nd, axis=-1, keepdims=True) + 1e-9; nd *= np.sign((nd * -pos).sum(-1, keepdims=True)); rows = []; side = shadow = shn = 0
     fy, fx = np.nonzero(face); cx = fx.mean(); xs = (np.arange(w) - cx)[None] * face; ys = (np.arange(h) - fy.mean())[:, None] * face

@@ -23,13 +23,24 @@ fn grain(p: vec2u, dark: f32) -> vec3f {
   for (var i = 0u; i < u32(C.grain.x); i++) { let o = C.off[i]; let q = p + vec2u(o.xy); n += o.z * (a * textureLoad(tileD, q & vec2u(255u), 0).xyz + b * textureLoad(tileB, (q + vec2u(97u, 41u)) & vec2u(255u), 0).xyz); }
   return n;
 }
+// A webcam's small, touched lens: the glow smears along the wipe marks and is uneven round the lamp, and a faint ghost sits across the middle.
+fn lensGlow(uv: vec2f) -> vec3f {
+  let g = textureSampleLevel(glow, smp, uv, 0).rgb; let w = vec2f(F.full.y / F.full.x, 1.0); let d = vec2f(0.42, 0.91) * w;
+  var o = g;
+  for (var i = 0u; i < min(u32(F.nLights), 4u); i++) { let l = F.lights[i]; if (l.on < 0.5 || l.pos.z > -0.1) { continue; }
+    let c = projUV(F, l.pos); if (any(c < vec2f(0)) || any(c > vec2f(1))) { continue; } let seen = smoothstep(4.0, 40.0, lum(textureSampleLevel(lamp, smp, c, 0).rgb)); if (seen <= 0.0) { continue; }
+    let v = (uv - c) / w; let a = atan2(v.y, v.x + 1e-9); o *= 1.0 + seen * smoothstep(0.02, 0.12, length(v)) * (0.13 * sin(3.0 * a + 0.7) + 0.08 * sin(7.0 * a + 2.1) + 0.05 * sin(17.0 * a));
+    if (length(v) < 0.22) { var s = vec3f(0); let j = 0.5 * ign(uv * F.full, 0.0); for (var i = -14; i <= 14; i++) { let t = f32(i) + j; s += textureSampleLevel(glow, smp, uv + d * t * 0.0075, 0).rgb * exp(-0.22 * abs(t)); } o += seen * 0.022 * s * smoothstep(0.22, 0.1, length(v)); }
+    let q = length((uv - (vec2f(1.0) - c)) / w) / 0.022; o += seen * l.rgb * vec3f(0.25, 1.0, 0.75) * 0.035 * smoothstep(1.0, 0.55, q); }
+  return o;
+}
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let sz = textureDimensions(outC); if (any(id.xy >= sz)) { return; }
   let uv = (vec2f(id.xy) + 0.5) / vec2f(sz); let ex = textureLoad(expo, vec2u(0), 0); let k = ex.rgb * exp2(ex.w);
   let L0 = textureLoad(color, id.xy, 0).rgb; var m = textureLoad(mul, id.xy, 0).rgb;
   // Unchanged light keeps the picture as it was; the dimmer it gets, the more of what clipping hid comes back.
   let dimmer = 1.0 - max(m.r * k.r, max(m.g * k.g, m.b * k.b)); m *= mix(vec3f(1), textureLoad(gain, id.xy, 0).rgb, smoothstep(0.0, 0.35, dimmer));
-  var add = min(textureLoad(lamp, id.xy, 0).rgb, vec3f(400.0)) * (1.0 - C.wb.z) + textureSampleLevel(glow, smp, uv, 0).rgb * C.wb.z;
+  var add = min(textureLoad(lamp, id.xy, 0).rgb, vec3f(400.0)) * (1.0 - C.wb.z) + lensGlow(uv) * C.wb.z;
   add += C.curve.w * max(lum(add) - C.curve.z, 0.0); // far past clipping every colour turns white
   let e0 = encode(C, L0); let e1 = encode(C, k * (L0 * m + add));
   // How much the change of light and curve stretches the noise that is already there.

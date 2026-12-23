@@ -52,6 +52,13 @@ fn strands(P: vec3f, T: vec3f, px: f32) -> f32 {
   for (var i = -4; i <= 4; i++) { let c = p + t * f32(i) * 1.2; s += 0.5 * (grainAt(c) + grainAt(r * c * 0.83 + 31.7)); }
   return exp((s / 9.0 - 0.5) * 6.5) * 0.92;
 }
+/// Skin relief finer than a webcam can show, about 1 and 2 mm, fixed to the face: 0 on average, about -1..1. Faint, and only a grain: no features.
+fn poreAt(P: vec3f, px: f32) -> f32 {
+  if (F.faceO.w <= 0.0) { return 0.0; } let q = P - F.faceO.xyz; let x = dot(q, F.faceX.xyz); // measured round the head by x alone, so a jump in measured depth cannot move it
+  let p = vec2f(asin(clamp(x / 0.095, -0.98, 0.98)) * 0.095, dot(q, F.faceY.xyz)); let r = mat2x2f(0.8, 0.6, -0.6, 0.8);
+  let near = smoothstep(1.0, 0.55, px / 0.0010); let far = smoothstep(1.0, 0.55, px / 0.0021);
+  return ((grainAt(p / 0.0010) + grainAt(r * p / 0.0008 + 9.1) - 1.0) * near + (grainAt(r * p / 0.0021 + 41.3) - 0.5) * far) * 1.2;
+}
 struct Mat { p0: vec4f, p1: vec4f, thick: f32, thru: vec4f, strand: vec4f, edge: f32, bend: f32, inside: f32, chord: f32, lock: f32 }
 /// How much the normals disagree within this pixel's reach (0 = flat). On a thin frame, or where the nose ends in
 /// front of the cheek, only a sliver of the pixel mirrors the lamp, so shine is spread by it (Tokuyoshi and Kaplanyan 2019).
@@ -106,8 +113,9 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
   spec *= mix(0.09 / (0.09 + 2.0 * m.bend), 1.0, clamp(eye + hair, 0.0, 1.0));
   // Skin that turns edge-on does so within a fraction of a pixel; the normal map draws it a pixel or two wide.
   spec *= mix(1.0, smoothstep(0.02, 0.3, dot(n, s.view)), min(skin + p0.w, 1.0));
+  let bareSkin = min(skin + p0.w, 1.0); let pore = select(0.0, poreAt(P, s.px), bareSkin > 0.02); spec *= mix(1.0, 2.0 * nd.w * exp(0.35 * pore), bareSkin);
   // Flesh glows into its own creases, red most: fine relief is softer in red than in blue.
-  let relief = mix(vec3f(1), clamp(a / b, vec3f(0.3), vec3f(2.2)), mix(vec3f(1), vec3f(0.45, 0.7, 0.85), min(skin + p0.w, 1.0)));
+  let relief = mix(vec3f(1), clamp(a / b, vec3f(0.3), vec3f(2.2)), mix(vec3f(1), vec3f(0.45, 0.7, 0.85), min(skin + p0.w, 1.0))) * (1.0 + 0.025 * pore * bareSkin);
   if (F.debug == 1.0) { return irr * relief; } if (F.debug == 2.0) { return spec + fringe; } if (F.debug == 4.0) { return irr; }
   // The white of the eye sits in the lids' shade and scatters light: tie it to the light on the skin around it.
   return alb * (irr * relief * (1.0 - hair - 0.65 * eye) + own + bnc) + spec + fringe;
@@ -147,16 +155,23 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
     let l = F.lights[i]; if (l.on < 0.5 || l.pos.z > -0.05) { continue; }
     let ray = normalize(viewPos(F, uv, 1.0)); let tca = dot(l.pos, ray); var dd = sqrt(max(dot(l.pos, l.pos) - tca * tca, 0.0));
     let px = -l.pos.z / F.focal; // one pixel in metres at the orb
-    if (l.radius < 0.0125) { // a candle flame: a drop, wide low down, drawn out to a tip, 3.4 times as tall as wide
-      let q = viewPos(F, uv, -l.pos.z) - l.pos; let h = clamp((q.y / l.radius + 1.0) / 3.4, -0.2, 1.2); let wide = 0.62 * l.radius * pow(clamp(h * 4.0, 0.0, 1.0), 0.6) * pow(clamp(1.0 - h, 0.0, 1.0), 0.75) * 1.25;
-      dd = select(l.radius * (abs(q.x) / max(wide, 1e-5)), 9.0, h <= 0.0 || h >= 1.0); }
-    let cover = smoothstep(l.radius + px, l.radius - px, dd); if (cover <= 0.0) { continue; }
+    var glass = -1.0; // brightness of a shaped lamp's own surface, against its middle
+    if (l.on > 1.5) { let q = (viewPos(F, uv, -l.pos.z) - l.pos) / l.radius; var t = 9.0;
+      if (l.on < 2.5) { // a candle flame: wide low down, drawn to a tip, 3.4 times as tall as wide, leaning as it burns; soft edges run through orange
+        let h = clamp((q.y + 1.0) / 3.4, 0.0, 1.0); let lean = 0.35 * h * h * sin(F.frame * 0.21) * sin(F.frame * 0.083 + 1.0);
+        let wide = 0.78 * pow(clamp(h * 4.0, 0.0, 1.0), 0.6) * pow(clamp(1.0 - h, 0.0, 1.0), 0.75) + 0.02; t = abs(q.x - lean) / wide + 3.0 * max(-1.0 - q.y, 0.0) + 3.0 * max(q.y - 2.4, 0.0);
+        glass = 1.6 * exp(-5.0 * t * t) * mix(0.02, 1.0, smoothstep(0.05, 0.4, h));
+      } else { // a pear-shaped bulb, frosted: hot in the middle, dimmer to the rim and the neck
+        let neck = mix(0.893, 0.45, smoothstep(0.3, 1.7, q.y)); t = select(abs(q.x) / neck, length(q.xy), q.y < 0.45);
+        glass = (0.012 + 1.5 * exp(-3.4 * dot(q.xy, q.xy))) * step(q.y, 1.75); }
+      dd = l.radius * min(t, 0.999) + 9.0 * step(select(1.0, 1.9, l.on < 2.5), t); }
+    let cover = select(smoothstep(l.radius + px, l.radius - px, dd), step(dd, l.radius), glass >= 0.0); if (cover <= 0.0) { continue; }
     let zFront = -l.pos.z - sqrt(max(l.radius * l.radius - dd * dd, 0.0));
     let gp = textureSampleLevel(geoP, smp, uv, 0).w; let gr = textureSampleLevel(geoR, smp, uv, 0).w;
     let clear = (1.0 - a * smoothstep(-0.004, 0.004, zFront - gp)) * select(1.0, 1.0 - (1.0 - a) * smoothstep(-0.01, 0.01, zFront - gr), gr > 0.05);
     // A frosted bulb: radiance = intensity / (area of disc), a touch brighter at the centre.
     let mu = sqrt(max(1.0 - dd * dd / (l.radius * l.radius), 0.0));
-    orb += l.rgb / (PI * l.radius * l.radius) * (0.75 + 0.35 * mu) * cover * clear;
+    orb += l.rgb / (PI * l.radius * l.radius) * select(0.75 + 0.35 * mu, glass, glass >= 0.0) * cover * clear;
   }
   textureStore(outL, id.xy, vec4f(min(c + orb, vec3f(6000.0)), 1.0));
 }
