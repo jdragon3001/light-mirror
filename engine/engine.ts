@@ -1,12 +1,13 @@
 /// <reference types="@webgpu/types" />
 import { Gpu, type Sources } from './gpu.ts';
+import { Camera } from './camera.ts';
 
 export interface Lamp { pos: [number, number, number]; radius: number; rgb: [number, number, number]; on?: boolean }
 export interface Settings {
   geoScale: number; rays: number; steps: number; atrous: number; roomDim: number; roomFill: number; bounce: number;
-  detail: number; ambient: number; temporal: number; bloom: number; sssSamples: number; debug: number;
+  detail: number; ambient: number; /* what a white sheet reads in the picture, linear; 0 = guess */ temporal: number; bloom: number; sssSamples: number; debug: number;
 }
-export const FILM: Settings = { geoScale: 1, rays: 48, steps: 160, atrous: 1, roomDim: 1, roomFill: 0.004, bounce: 1, detail: 0.15, ambient: 0.6, temporal: 0, bloom: 0.045, sssSamples: 64, debug: 0 };
+export const FILM: Settings = { geoScale: 1, rays: 48, steps: 160, atrous: 1, roomDim: 1, roomFill: 0.004, bounce: 1, detail: 0.15, ambient: 0, temporal: 0, bloom: 0.08, sssSamples: 64, debug: 0 };
 export const LIVE: Settings = { ...FILM, geoScale: 0.5, rays: 4, steps: 40, atrous: 3, temporal: 0.75, sssSamples: 20 };
 
 /** Face pose in camera space: eye centres, viewing direction, face axes. */
@@ -21,6 +22,8 @@ export interface Inputs {
   parts1: GPUTexture;   // rgba8unorm cloth, glasses, mouth, hand
   roomColor: GPUTexture; // linear light, empty room
   roomGeo: GPUTexture;  // rgba16float normal xyz, depth
+  id?: number;          // camera frame number: same id = same camera frame drawn again, so grain and noise history hold still
+  clean?: GPUTexture;   // filled in by the camera model: the picture's light without its noise
 }
 
 /** A virtual thing in the room. kind: 0 plain, 1 metal, 2 glass or water, 3 glowing. blocks: share of lamp light it stops. */
@@ -32,11 +35,11 @@ function shardMesh() { const P = [[-0.9, -0.5, 0.1], [0.8, -0.65, -0.1], [0.15, 
   const f = P.map(p => [p[0], p[1], p[2] + t]), b = P.map(p => [p[0], p[1], p[2] - t]); tri(f[0], f[1], f[2]); tri(b[0], b[2], b[1]); for (let k = 0; k < 3; k++) { const m = (k + 1) % 3; tri(f[k], b[k], b[m]); tri(f[k], b[m], f[m]); } return { v, i }; }
 
 export class LightEngine {
-  readonly g: Gpu; private smp: GPUSampler; private uF: GPUBuffer; private uSteps: GPUBuffer[]; private uSss: GPUBuffer; private uBloom: GPUBuffer; private uTemporal: GPUBuffer; private uProps: GPUBuffer; private bInst: GPUBuffer; private meshes: { vb: GPUBuffer; ib: GPUBuffer; count: number }[] = [];
+  readonly g: Gpu; /** Tone curve, noise meter, grain, exposure (camera.ts). Film: set camera.s.dt to seconds per frame. */ readonly camera?: Camera; private smp: GPUSampler; private uF: GPUBuffer; private uSteps: GPUBuffer[]; private uSss: GPUBuffer; private uBloom: GPUBuffer; private uTemporal: GPUBuffer; private uProps: GPUBuffer; private bInst: GPUBuffer; private meshes: { vb: GPUBuffer; ib: GPUBuffer; count: number }[] = [];
   private t: Record<string, GPUTexture> = {}; private pyr: { geo: GPUTexture; w: GPUTexture; out: GPUTexture; ow: GPUTexture }[] = [];
-  private blD: GPUTexture[] = []; private blU: GPUTexture[] = []; private frame = 0; private histValid = false;
+  private col: { c: GPUTexture; w: GPUTexture; out: GPUTexture; ow: GPUTexture }[] = []; private blD: GPUTexture[] = []; private blU: GPUTexture[] = []; private frame = 0; private fullPrep: boolean; private histValid = false;
   constructor(readonly device: GPUDevice, src: Sources, readonly w: number, readonly h: number, public s: Settings) {
-    const g = (this.g = new Gpu(device, src));
+    const g = (this.g = new Gpu(device, src)); this.fullPrep = src.prep.includes('fn solve'); if (src.camera.includes('fn grain')) this.camera = new Camera(g, w, h);
     this.smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
     this.uF = g.uniform(80 + 32 * 8 + 16 * 6, 'Frame');
     this.uSteps = [1, 2, 4, 8, 16].map(x => this.fill([x, 0, 0, 0]));
@@ -53,7 +56,9 @@ export class LightEngine {
     G('thick', 0.5, 'r32float'); G('thru', 0.5); G('glow', 0.5);
     for (const n of ['albP', 'albR', 'detN', 'strand', 'lamp', 'mul', 'out16']) Full(n);
     this.t.out = g.tex(w, h, 'rgba8unorm', 'out');
-    this.t.roomSoft = g.tex(16, 9);
+    this.t.roomSoft = g.tex(16, 9); for (const n of ['patC', 'patN']) this.t[n] = g.tex(64, 36, 'rgba16float', n); for (const n of ['fit', 'fitOld']) this.t[n] = g.tex(16, 1, 'rgba16float', n); Full('base');
+    let cw = w * s.geoScale * 0.5, ch = h * s.geoScale * 0.5;
+    for (let i = 0; i < 8 && Math.min(cw, ch) >= 2; i++, cw = Math.floor(cw / 2), ch = Math.floor(ch / 2)) this.col.push({ c: g.tex(cw, ch), w: g.tex(i ? 1 : cw, i ? 1 : ch), out: g.tex(cw, ch), ow: g.tex(cw, ch, 'r32float') });
     this.t.props = g.tex(w, h, 'rgba16float', 'props', GPUTextureUsage.RENDER_ATTACHMENT);
     const vw = s.geoScale >= 1 ? 48 : 32, vh = 2 * Math.round((vw * h) / w);
     for (const n of ['vPos', 'vRad', 'vNor']) this.t[n] = g.tex(vw, vh, 'rgba16float', n);
@@ -68,9 +73,9 @@ export class LightEngine {
     return { vb: mk(new Float32Array(m.v), GPUBufferUsage.VERTEX), ib: mk(new Uint32Array(m.i), GPUBufferUsage.INDEX), count: m.i.length }; }
   tex(name: string) { return this.t[name]; }
   get output() { return this.t.out; }
-  resetHistory() { this.histValid = false; }
+  resetHistory() { this.histValid = false; this.camera?.reset(); }
 
-  render(enc: GPUCommandEncoder, I: Inputs, lamps: Lamp[], fovY: number, face?: Face, props: Prop[] = []) {
+  render(enc: GPUCommandEncoder, I0: Inputs, lamps: Lamp[], fovY: number, face?: Face, props: Prop[] = []) {
     const { g, t, s, smp, uF: F } = this; const on = lamps.slice(0, 4);
     const gw = t.visP.width, gh = t.visP.height, focal = (0.5 * this.h) / Math.tan(fovY / 2);
     const u = new Float32Array(this.uF.size / 4);
@@ -87,6 +92,8 @@ export class LightEngine {
       iu.set([b[0], b[1], b[2], p.pos[0], b[3], b[4], b[5], p.pos[1], b[6], b[7], b[8], p.pos[2], ...p.color, 1, p.kind, p.rough, 0, p.variant ?? 0], i * 20); });
     this.device.queue.writeBuffer(this.uProps, 0, pu); if (all.length) this.device.queue.writeBuffer(this.bInst, 0, iu);
 
+    if (this.camera) this.camera.bloom = s.bloom; const I = this.camera?.begin(enc, I0) ?? I0; // picture -> light in the room
+
     // Person geometry, spread past the matte.
     const P = this.pyr;
     g.run(enc, 'fill', 'seed', { F, smp, srcGeo: I.depth, srcAux: I.normal, srcAlpha: I.alpha, outGeo: P[0].geo, outW: P[0].w }, P[0].geo);
@@ -99,10 +106,23 @@ export class LightEngine {
     g.run(enc, 'thick', 'thru', { F, smp, geo: geoP, alpha: I.alpha, thick: t.thick, parts0: I.parts0, parts1: I.parts1, outL: t.thru, outG: t.glow }, t.thru);
 
     // What everything is made of.
-    g.run(enc, 'prep', 'main', { F, smp, color: I.color, bgColor: I.roomColor, alpha: I.alpha, geoP, outP: t.albP, outR: t.albR, outN: t.detN, outS: t.strand }, t.albP);
+const prep = { F, smp, color: I.clean ?? I.color, bgColor: I.roomColor, alpha: I.alpha, geoP }, mats = { outP: t.albP, outR: t.albR, outN: t.detN, outS: t.strand };
+    if (!this.fullPrep) g.run(enc, 'prep', 'main', { ...prep, ...mats }, t.albP);
+    else {
+      const parts = { parts0: I.parts0, parts1: I.parts1 }, C = this.col;
+      g.run(enc, 'prep', 'patches', { ...prep, ...parts, outP: t.patC, outN: t.patN }, t.patC);
+      enc.copyTextureToTexture({ texture: t.fit }, { texture: t.fitOld }, [16, 1]);
+      g.run(enc, 'prep', 'solve', { F, smp, patC: t.patC, patN: t.patN, fitOld: t.fitOld, outP: t.fit }, { width: 1, height: 1 } as GPUTexture);
+      g.run(enc, 'prep', 'seed', { ...prep, outP: C[0].c, outN: C[0].w }, C[0].c);
+      for (let i = 1; i < C.length; i++) g.run(enc, 'fill', 'pull', { F, smp, srcGeo: C[i - 1].c, srcAlpha: i > 1 ? C[i - 1].ow : C[0].w, outGeo: C[i].c, outW: C[i].ow }, C[i].c);
+      let low = C[C.length - 1].c;
+      for (let i = C.length - 2; i >= 0; i--) { g.run(enc, 'fill', 'push', { F, smp, srcGeo: C[i].c, srcAlpha: i ? C[i].ow : C[i].w, srcAux: low, outGeo: C[i].out }, C[i].c); low = C[i].out; }
+      g.run(enc, 'prep', 'mainBase', { ...prep, ...parts, fit: t.fit, solid: low, outP: t.base }, t.base);
+      g.run(enc, 'prep', 'main', { ...prep, ...parts, ...mats, fit: t.fit, base: t.base }, t.albP);
+    }
 
     // Shadows.
-    g.run(enc, 'shadow', 'main', { F, smp, geoP, geoR, alpha: I.alpha, thick: t.thick, outP: t.visP, outR: t.visR, props: this.uProps }, t.visP);
+    g.run(enc, 'shadow', 'main', { F, smp, geoP, geoR, alpha: I.alpha, thick: t.thick, outP: t.visP, outR: t.visR, props: this.uProps, trust: P[0].w }, t.visP);
     const vis: GPUTexture[] = [];
     for (const [raw, geo, hist, keep] of [[t.visP, geoP, t.histP, 'P'], [t.visR, geoR, t.histR, 'R']] as const) {
       let a: GPUTexture = raw, b: GPUTexture = t.tmpA;
@@ -131,7 +151,7 @@ export class LightEngine {
     g.run(enc, 'copy', 'main', { smp, src: I.roomColor, dst: t.roomSoft }, t.roomSoft);
     g.draw(enc, 'props', { F, smp, geoP, geoR, alpha: I.alpha, room: I.roomColor, roomSoft: t.roomSoft, inst: this.bInst }, t.props, t.props,
       [{ ...this.meshes[0], first: 0, n: Math.min(balls.length, 256) }, { ...this.meshes[1], first: balls.length, n: Math.max(0, all.length - balls.length) }]);
-    g.run(enc, 'ambient', 'main', { F, smp, geoP, geoR, alpha: I.alpha, props: this.uProps, cover: t.props, outM: t.mul }, t.mul);
+    g.run(enc, 'ambient', 'main', { F, smp, geoP, geoR, alpha: I.alpha, props: this.uProps, cover: t.props, fit: t.fit, outM: t.mul }, t.mul);
     if (all.length) { g.run(enc, 'over', 'main', { under: t.lamp, top: t.props, dst: t.out16 }, t.out16); enc.copyTextureToTexture({ texture: t.out16 }, { texture: t.lamp }, [this.w, this.h]); }
 
     // Lens and camera.
@@ -139,6 +159,7 @@ export class LightEngine {
     for (const d of D) { g.run(enc, 'bloom', 'down', { smp, src, dst: d, b: this.uBloom }, d); src = d; }
     let up = D[D.length - 1];
     for (let i = D.length - 2; i >= 0; i--) { g.run(enc, 'bloom', 'up', { smp, src: D[i], add: up, dst: U[i], b: this.uBloom }, U[i]); up = U[i]; }
-    g.run(enc, 'camera', 'main', { F, smp, color: I.color, lamp: t.lamp, mul: t.mul, glow: up, outC: t.out }, t.out);
+    if (this.camera) this.camera.finish(enc, { F, lamp: t.lamp, mul: t.mul, glow: up, small: D[Math.min(3, D.length - 1)], out: t.out });
+    else g.run(enc, 'camera', 'main', { F, smp, color: I.color, lamp: t.lamp, mul: t.mul, glow: up, outC: t.out }, t.out);
   }
 }

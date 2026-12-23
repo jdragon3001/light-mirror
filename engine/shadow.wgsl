@@ -10,6 +10,7 @@
 @group(0) @binding(6) var outP: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(7) var outR: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(8) var<uniform> props: Props;
+@group(0) @binding(9) var trust: texture_2d<f32>; // 1 where the person's depth was seen, 0 where fill.wgsl made it up
 
 fn propBlock(P: vec3f, L: vec3f) -> f32 {
   var t = 1.0; let d = L - P; let len = length(d); let w = d / len;
@@ -43,7 +44,9 @@ fn march(P: vec3f, L: vec3f, jitter: f32, person: bool, steps: f32, slope: f32) 
     let span = abs(d - dPrev);
     let travelled = length(viewPos(F, uv, d) - P);
     // Person layer
-    let al = textureSampleLevel(alpha, smp, uv, 0).x;
+    var al = textureSampleLevel(alpha, smp, uv, 0).x;
+    // Made-up depth at the outline sits too near: it must not shadow the body it was made from.
+    if (person && travelled < 0.04) { al *= mix(textureSampleLevel(trust, smp, uv, 0).x, 1.0, smoothstep(0.02, 0.04, travelled)); }
     if (al > 0.02) {
       let dp = textureSampleLevel(geoP, smp, uv, 0).w; let th = textureSampleLevel(thick, smp, uv, 0).x;
       let bias = select(0.004, 0.0015 + slope + 0.03 * min(travelled, 0.06), person);

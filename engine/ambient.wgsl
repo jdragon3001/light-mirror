@@ -1,5 +1,6 @@
 // What virtual balls take away from the light that was already in the room: soft contact shadows.
 //!include common
+//!include oldlight
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var smp: sampler;
 @group(0) @binding(2) var geoP: texture_2d<f32>;
@@ -7,6 +8,7 @@
 @group(0) @binding(4) var alpha: texture_2d<f32>;
 @group(0) @binding(5) var<uniform> props: Props;
 @group(0) @binding(6) var cover: texture_2d<f32>;  // props picture, a = coverage
+@group(0) @binding(8) var fit: texture_2d<f32>;    // light that was already there (prep.wgsl)
 @group(0) @binding(7) var outM: texture_storage_2d<rgba16float, write>;
 fn open(P: vec3f, n: vec3f) -> f32 {
   var o = 1.0; let up = normalize(vec3f(0.0, 1.0, 0.25)); // most rooms are lit from the ceiling
@@ -28,5 +30,8 @@ fn open(P: vec3f, n: vec3f) -> f32 {
     let gp = textureSampleLevel(geoP, smp, uv, 0); let gr = textureSampleLevel(geoR, smp, uv, 0);
     m = mix(open(viewPos(F, uv, gr.w), normalize(gr.xyz + vec3f(0, 0, 1e-5))), open(viewPos(F, uv, gp.w), normalize(gp.xyz + vec3f(0, 0, 1e-5))), a);
   }
-  textureStore(outM, id.xy, vec4f(vec3f(m * (1.0 - textureSampleLevel(cover, smp, uv, 0).a) * F.roomDim), 1));
+  // Dimming the room also evens out its light on the person, or the old lamp stays on the wrong cheek.
+  let a = textureSampleLevel(alpha, smp, uv, 0).x; let n = normalize(textureSampleLevel(geoP, smp, uv, 0).xyz + vec3f(0, 0, 1e-5));
+  let even = mix(vec3f(1), clamp(1.0 / oldLight(fit, n), vec3f(0.4), vec3f(1.5)), 0.85 * clamp(1.0 - F.roomDim, 0.0, 1.0) * a);
+  textureStore(outM, id.xy, vec4f(even * (m * (1.0 - textureSampleLevel(cover, smp, uv, 0).a) * F.roomDim), 1));
 }
