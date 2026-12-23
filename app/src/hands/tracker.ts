@@ -35,14 +35,14 @@ export function bendSide(j: V3[]): number {
 }
 
 export class HandTrack {
-  side: 'left' | 'right'; h: Sample[] = []; raw: { t: number; p: V3 }[] = []; seen = -1e9; score = 0;
+  side: 'left' | 'right'; h: Sample[] = []; raw: { t: number; p: V3 }[] = []; seen = -1e9; score = 0; /** agreement with the model's own left/right label; a wrong first label is outvoted */ vote = 0; opened = false;
   closed = false; thrown: TrackedHand['thrown'] = null; private peak = 0; private openRun = 0; private n = 0; private sideSum = 0;
   private fx = new OneEuro(3.5, 14); private fy = new OneEuro(3.5, 14); private fz = new OneEuro(1.1, 2.2, 1.5);
   private rel = Array.from({ length: 63 }, () => new OneEuro(3, 10)); private fp = new OneEuro(5, 0.6); private ff = new OneEuro(5, 0.6); private blend = NaN;
   constructor(side: 'left' | 'right') { this.side = side; }
 
   /** t in seconds. */
-  push(joints: V3[], palm: number, score: number, t: number) {
+  push(joints: V3[], palm: number, score: number, t: number, edge = false) {
     if (t - this.seen > 0.4) { this.h = []; this.raw = []; this.fx.reset(); this.fy.reset(); this.fz.reset(); this.fp.reset(); this.ff.reset(); this.rel.forEach(f => f.reset()); this.blend = NaN; }
     const g = gestures(joints, palm), root = mean(joints, [0, 5, 9, 13, 17]), d0 = -root[2];
     // Depth is the noisy axis: smooth its logarithm hard, then rebuild sideways position from the picture at that depth.
@@ -57,16 +57,17 @@ export class HandTrack {
     const kn = mean(joints, [5, 9, 13]);
     this.raw.push({ t, p: [kn[0] * k, kn[1] * k, -d + (kn[2] - root[2])] });
     this.h.push({ t, joints: J, grab: lerp(pinchAt, fistAt, this.blend), knuckle: mean(J, [5, 9, 13]), grip: Math.max(g.pinch, g.fist), pinch, fist, up: norm(sub(J[9], J[0])) });
+    if (this.h.length === 3) this.closed = this.h[2].grip > 0.62; // however it first appears, that is not a grab
     if (this.h.length > 24) { this.h.shift(); this.raw.shift(); }
     this.seen = t; this.score = score; this.sideSum = this.sideSum * 0.98 + bendSide(joints);
-    this.grip(t);
+    if (this.closed || !edge) this.grip(t);
   }
   /** > 0 when the finger bend says left. */
   get leftness() { return this.sideSum; }
 
   private grip(t: number) {
     const g = this.h[this.h.length - 1].grip;
-    if (!this.closed) { if (g > 0.62 && (g > 0.85 || (this.h[this.h.length - 2]?.grip ?? 0) > 0.55)) { this.closed = true; this.peak = g; this.openRun = 0; } return; }
+    if (!this.closed) { this.opened = true; if (g > 0.62 && (g > 0.85 || (this.h[this.h.length - 2]?.grip ?? 0) > 0.55)) { this.closed = true; this.peak = g; this.openRun = 0; } return; }
     this.peak = Math.max(this.peak * 0.995, g);
     const open = g < Math.min(0.42, this.peak * 0.5); this.openRun = open ? this.openRun + 1 : 0;
     if (this.openRun >= 2 || g < 0.12) this.release(t);
@@ -99,7 +100,7 @@ export class HandTrack {
 
   /** The hand at any moment: between frames, a little ahead of the last one, or coasting while it is lost. */
   at(t: number): TrackedHand | null {
-    const H = this.h, last = H[H.length - 1]; if (!last) return null;
+    const H = this.h, last = H[H.length - 1]; if (!last || H.length < 3) return null; // real clips show ghost hands that last one or two looks
     const lost = t - this.seen, prev = H[H.length - 2]; let v: V3 = [0, 0, 0];
     for (let i = Math.max(1, H.length - 3), n = H.length - i; i < H.length; i++) v = mad(v, sub(H[i].grab, H[i - 1].grab), 1 / Math.max(0.005, H[i].t - H[i - 1].t) / n);
     const m = len(v); if (m > 9) v = mul(v, 9 / m);
@@ -112,6 +113,9 @@ export class HandTrack {
   }
 }
 
+/** Mostly out of the picture: the unseen half is made up. Such a hand may go on (throws leave the picture) but not begin, nor shut. */
+const halfOut = (r: RawHand) => r.image.filter(p => p.x < 0.01 || p.y < 0.01 || p.x > 0.99 || p.y > 0.99).length > 6;
+
 export class HandTracker {
   tracks: HandTrack[] = []; palm = DEFAULT_PALM;
   /** One camera frame of up to two raw hands; t in ms. */
@@ -119,14 +123,16 @@ export class HandTracker {
     const s = t / 1000; let found = raws.map(r => ({ r, s: solveHand(r, cam, this.palm) })).filter(f => f.s).map(f => ({ r: f.r, j: f.s!.joints, c: mean(f.s!.joints, [0, 5, 9, 13, 17]) }));
     // The same hand is sometimes reported twice.
     found = found.filter((f, i) => !found.some((g, k) => k !== i && Math.hypot(f.c[0] - g.c[0], f.c[1] - g.c[1]) < 0.045 && ((g.r.score ?? 1) > (f.r.score ?? 1) || ((g.r.score ?? 1) === (f.r.score ?? 1) && k < i))));
+    // Or as a weak second hand a palm's width away; two real hands that close both score high.
+    found = found.filter(f => (f.r.score ?? 1) > 0.8 || !found.some(g => g !== f && (g.r.score ?? 1) > (f.r.score ?? 1) && Math.hypot(f.c[0] - g.c[0], f.c[1] - g.c[1]) < 0.11));
     this.tracks = this.tracks.filter(k => s - k.seen < 0.7);
     const pairs = found.flatMap(f => this.tracks.map(k => { const a = k.at(s); const p = k.h[k.h.length - 1].knuckle; return { f, k, d: a ? Math.min(Math.hypot(a.joints[9][0] - f.j[9][0], a.joints[9][1] - f.j[9][1]), Math.hypot(p[0] - f.j[9][0], p[1] - f.j[9][1])) : 0.25 }; })).sort((a, b) => a.d - b.d);
     const usedF = new Set(), usedT = new Set();
-    for (const { f, k, d } of pairs) { if (usedF.has(f) || usedT.has(k) || d > 0.12 + 6 * Math.min(0.1, s - k.seen)) continue; usedF.add(f); usedT.add(k); k.push(f.j, this.palm, f.r.score ?? 1, s); }
-    for (const f of found) if (!usedF.has(f)) {
+    for (const { f, k, d } of pairs) { if (usedF.has(f) || usedT.has(k) || d > 0.12 + 6 * Math.min(0.1, s - k.seen)) continue; usedF.add(f); usedT.add(k); k.push(f.j, this.palm, f.r.score ?? 1, s, halfOut(f.r)); k.vote = clamp(k.vote + (f.r.handedness === k.side.replace(/^./, c => c.toUpperCase()) ? 0.5 : -(f.r.score ?? 1)), -4, 3); if (k.vote < -3 && !(k.closed && k.opened)) { const o = this.tracks.find(q => q !== k); if (o) o.side = k.side; k.side = k.side === 'left' ? 'right' : 'left'; k.vote = 1; } }
+    for (const f of found) if (!usedF.has(f) && !halfOut(f.r)) {
       if (this.tracks.length >= 2) { const old = this.tracks.findIndex(k => !usedT.has(k)); if (old < 0) continue; this.tracks.splice(old, 1); }
       const b = bendSide(f.j), want: 'left' | 'right' = Math.abs(b) > 0.35 ? (b > 0 ? 'left' : 'right') : f.r.handedness === 'Left' ? 'left' : 'right';
-      const side = this.tracks.some(k => k.side === want) ? (want === 'left' ? 'right' : 'left') : want; const k = new HandTrack(side); k.push(f.j, this.palm, f.r.score ?? 1, s); this.tracks.push(k); usedT.add(k);
+      const side = this.tracks.some(k => k.side === want) ? (want === 'left' ? 'right' : 'left') : want; const k = new HandTrack(side); k.push(f.j, this.palm, f.r.score ?? 1, s, halfOut(f.r)); this.tracks.push(k); usedT.add(k);
     }
   }
   at(t: number): TrackedHand[] { return this.tracks.map(k => k.at(t / 1000)).filter(h => h !== null); }
