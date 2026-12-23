@@ -18,9 +18,10 @@
 @group(0) @binding(14) var parts1: texture_2d<f32>; // cloth, glasses, mouth, hand
 @group(0) @binding(15) var thick: texture_2d<f32>;
 @group(0) @binding(16) var strand: texture_2d<f32>; // xy = hair direction in picture, z = strength
-@group(0) @binding(17) var outL: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(17) var thru: texture_2d<f32>;   // metres of flesh towards each lamp
+@group(0) @binding(18) var outL: texture_storage_2d<rgba16float, write>;
 
-struct Mat { p0: vec4f, p1: vec4f, thick: f32, strand: vec4f, edge: f32 }
+struct Mat { p0: vec4f, p1: vec4f, thick: f32, thru: vec4f, strand: vec4f, edge: f32 }
 fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: vec3f, m: Mat) -> vec3f {
   var s: Surface; s.pos = P; s.n = n; s.nDetail = normalize(nd.xyz); s.view = normalize(-P); s.albedo = alb; s.thickness = m.thick;
   s.strandDir = vec3f(m.strand.x, -m.strand.y, 0.0) * m.strand.z; s.roughness = 0.0; s.px = -P.z / F.focal;
@@ -30,15 +31,16 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
   let sum = dot(m.p0, vec4f(1)) + dot(m.p1, vec4f(1)); let k = 1.0 / max(sum, 1.0);
   let p0 = m.p0 * k; let p1 = m.p1 * k; let other = max(1.0 - sum, 0.0);
   let skin = p0.x + p1.w; let hair = p0.y; let eye = p0.z;
-  var a = vec3f(1e-5); var b = vec3f(1e-5); var spec = vec3f(0); var trans = vec3f(0); var own = vec3f(0);
+  var a = vec3f(1e-5); var b = vec3f(1e-5); var spec = vec3f(0); var own = vec3f(0);
   for (var i = 0u; i < min(u32(F.nLights), 4u); i++) {
     let L = F.lights[i]; if (L.on < 0.5) { continue; }
     let l = Light(L.pos, L.radius, L.rgb); let v = vis[i];
     // Relief: how much more or less this grain of surface faces the lamp than its surroundings do.
     let d = l.pos - P; let floorE = l.rgb / dot(d, d) * 0.03;
     a += (sphere_irradiance(P, s.nDetail, l) + floorE) * v; b += (sphere_irradiance(P, n, l) + floorE) * v;
-    if (skin > 0.02) { let h = shade_skin(s, l); spec += h.specular * v * skin; trans += h.transmit * skin; }
-    if (hair > 0.02) { var hs = s; hs.thickness = min(m.thick, mix(0.05, 0.002, m.edge)); let h = shade_hair(hs, l); spec += h.specular * v * hair; own += h.diffuse * v * hair; }
+    s.thickness = m.thru[i];
+    if (skin > 0.02) { let h = shade_skin(s, l); spec += h.specular * v * skin; }
+    if (hair > 0.02) { var hs = s; hs.thickness = min(m.thru[i], mix(0.05, 0.002, m.edge)); let h = shade_hair(hs, l); spec += h.specular * v * hair; own += h.diffuse * v * hair; }
     if (eye > 0.02) {
       var e = EyePoint(P, n, 0.0); var best = 1.0;
       for (var j = 0; j < 2; j++) { let c = F.iris[j]; let dd = distance(c.xyz, P); if (c.w > 0.5 && dd < 0.03 && dd < best) { best = dd; e = eye_point(s, c.xyz, F.gaze.xyz); } }
@@ -50,8 +52,10 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
     if (p1.z > 0.02) { spec += shade_teeth(s, l).specular * v * p1.z; }
     if (other > 0.02) { spec += shade_room(s, l).specular * v * other; }
   }
-  let relief = clamp(a / b, vec3f(0.3), vec3f(2.2));
-  return alb * (irr * relief * (1.0 - hair - eye) + own + trans + bnc) + spec;
+  // Flesh glows into its own creases, red most: fine relief is softer in red than in blue.
+  let relief = mix(vec3f(1), clamp(a / b, vec3f(0.3), vec3f(2.2)), mix(vec3f(1), vec3f(0.45, 0.7, 0.85), min(skin + p0.w, 1.0)));
+  if (F.debug == 1.0) { return irr * relief; } if (F.debug == 2.0) { return spec; } if (F.debug == 4.0) { return irr; }
+  return alb * (irr * relief * (1.0 - hair - eye) + own + bnc) + spec;
 }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let sz = textureDimensions(outL); if (any(id.xy >= sz)) { return; }
@@ -63,12 +67,12 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
     let g = textureSampleLevel(geoP, smp, uv, 0); let P = viewPos(F, uv, g.w);
     c += a * lit(P, normalize(g.xyz), dn, ap.rgb, textureSampleLevel(visP, smp, uv, 0), textureSampleLevel(irrP, smp, uv, 0).rgb,
       textureSampleLevel(bncP, smp, uv, 0).rgb, Mat(textureSampleLevel(parts0, smp, uv, 0), textureSampleLevel(parts1, smp, uv, 0),
-      textureSampleLevel(thick, smp, uv, 0).x, textureLoad(strand, id.xy, 0), 1.0 - a));
+      textureSampleLevel(thick, smp, uv, 0).x, textureSampleLevel(thru, smp, uv, 0), textureLoad(strand, id.xy, 0), 1.0 - a));
   }
   if (a < 0.997) {
     let g = textureSampleLevel(geoR, smp, uv, 0); let P = viewPos(F, uv, max(g.w, 0.05)); let n = normalize(g.xyz);
     c += (1.0 - a) * select(vec3f(0), lit(P, n, vec4f(n, 0), ar.rgb, textureSampleLevel(visR, smp, uv, 0), textureSampleLevel(irrR, smp, uv, 0).rgb,
-      textureSampleLevel(bncR, smp, uv, 0).rgb, Mat(vec4f(0), vec4f(0), 0.3, vec4f(0), 0.0)), g.w > 0.05);
+      textureSampleLevel(bncR, smp, uv, 0).rgb, Mat(vec4f(0), vec4f(0), 0.3, vec4f(1), vec4f(0), 0.0)), g.w > 0.05);
   }
   // The orb itself, hidden by whatever stands in front of it. Alpha carries it separately for bloom.
   var orb = vec3f(0);

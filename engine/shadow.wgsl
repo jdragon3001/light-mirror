@@ -21,7 +21,7 @@ fn propBlock(P: vec3f, L: vec3f) -> f32 {
   return t;
 }
 
-fn march(P: vec3f, L: vec3f, jitter: f32, person: bool, steps: f32) -> f32 {
+fn march(P: vec3f, L: vec3f, jitter: f32, person: bool, steps: f32, slope: f32) -> f32 {
   // Clip the ray at the camera's near side.
   var E = L; let nearZ = -0.06;
   if (E.z > nearZ) { E = P + (L - P) * ((nearZ - P.z) / (L.z - P.z)); }
@@ -46,7 +46,7 @@ fn march(P: vec3f, L: vec3f, jitter: f32, person: bool, steps: f32) -> f32 {
     let al = textureSampleLevel(alpha, smp, uv, 0).x;
     if (al > 0.02) {
       let dp = textureSampleLevel(geoP, smp, uv, 0).w; let th = textureSampleLevel(thick, smp, uv, 0).x;
-      let bias = select(0.004, 0.0015 + 0.03 * min(travelled, 0.06), person);
+      let bias = select(0.004, 0.0015 + slope + 0.03 * min(travelled, 0.06), person);
       let into = d - dp;
       if (into > bias && into - span < th) {
         // Soft entry hides the grid; wisps of hair block only in part.
@@ -66,12 +66,14 @@ fn vis(P: vec3f, n: vec3f, px: vec2f, person: bool, li: u32) -> f32 {
   let l = F.lights[li]; if (l.on < 0.5) { return 1.0; }
   let toL = l.pos - P; let dist = length(toL); let w = toL / dist;
   if (dot(n, w) < -0.35 - l.radius / dist) { return 0.0; }
+  // A steep surface jumps in depth from one texel to the next: allow for that jump.
+  let nv = max(dot(n, normalize(-P)), 0.08); let slope = min(sqrt(1.0 - nv * nv) / nv * -P.z / F.focal * F.full.x / F.geo.x, 0.008);
   let B = basis(w); let N = F.rays; var v = 0.0;
   let r0 = ign(px, fract(F.frame * 0.618) * 64.0); let r1 = ign(px + 37.0, fract(F.frame * 0.754) * 64.0 + f32(li) * 11.0);
   for (var i = 0.0; i < N; i += 1.0) {
     let u = fract(r2(i) + vec2f(r0, r1)); let r = sqrt((i + u.x) / N); let phi = 2.0 * PI * u.y;
     let Lp = l.pos + (B[0] * cos(phi) + B[1] * sin(phi)) * r * l.radius;
-    v += propBlock(P, Lp) * march(P + n * 0.0015, Lp, fract(r1 + i * 0.61803), person, F.steps);
+    v += propBlock(P, Lp) * march(P + n * 0.0015, Lp, fract(r1 + i * 0.61803), person, F.steps, slope);
   }
   return v / N;
 }

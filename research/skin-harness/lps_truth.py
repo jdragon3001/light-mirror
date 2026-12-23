@@ -60,7 +60,11 @@ def mat(kind,bump):
     t.links.new(b.outputs[0],out.inputs[0]); return m
 def save(name):
     import OpenImageIO as oiio, numpy as np
-    b=oiio.ImageBuf(f'{OUT}/{name}.exr'); a=b.get_pixels(oiio.FLOAT); ch=list(b.spec().channelnames); print(name,a.shape,ch)
+    # Blender 5 writes one EXR part per pass: read them all and stack the channels
+    inp=oiio.ImageInput.open(f'{OUT}/{name}.exr'); A=[]; ch=[]; i=0
+    while inp.seek_subimage(i,0):
+        sp=inp.spec(); pre=sp.getattribute('name') or ''; A.append(np.asarray(inp.read_image(i,0,0,sp.nchannels,oiio.FLOAT)).reshape(sp.height,sp.width,-1)); ch+=[pre+'.'+c for c in sp.channelnames]; i+=1
+    inp.close(); a=np.concatenate(A,-1); print(name,a.shape,ch)
     def pick(tag,k): return a[...,[next(i for i,c in enumerate(ch) if tag in c and c.endswith(x)) for x in k]]
     pick('Combined',['.R','.G','.B']).astype('f4').tofile(f'{OUT}/{name}.f32')
     if name.startswith('geo'):

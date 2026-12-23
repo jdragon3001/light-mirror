@@ -46,7 +46,7 @@ export class Gpu {
       const r: any = bind[v.name]; let resource: any;
       if (r === undefined) {
         const st = v.type.match(/^texture_storage_2d<\s*(\w+)/);
-        if (st) resource = this.dummy(st[1], true);
+        if (st) resource = this.dummy(st[1], true, v.b);
         else if (v.type.startsWith('texture_2d')) resource = this.dummy('rgba16float', false);
         else throw new Error(`${where} needs ${v.name}`);
       } else if (v.space) resource = { buffer: r };
@@ -90,8 +90,8 @@ export class Gpu {
     return p;
   }
   private view(t: GPUTexture) { let v = this.views.get(t); if (!v) { v = t.createView(); this.views.set(t, v); } return v; }
-  private dummy(format: string, storage: boolean) {
-    const k = format + storage; let v = this.dummies.get(k);
+  private dummy(format: string, storage: boolean, slot = 0) { // one per slot: two writable bindings may not share a texture
+    const k = format + storage + slot; let v = this.dummies.get(k);
     if (!v) { v = this.device.createTexture({ size: [1, 1], format: format as GPUTextureFormat, usage: storage ? GPUTextureUsage.STORAGE_BINDING : GPUTextureUsage.TEXTURE_BINDING }).createView(); this.dummies.set(k, v); }
     return v;
   }

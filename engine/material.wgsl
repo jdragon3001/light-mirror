@@ -6,9 +6,8 @@
 //  - Light.rgb is INTENSITY I. A sphere of radius r has surface radiance L = I / (pi r^2), and far
 //    away the irradiance is I cos / d^2. Changing the radius never changes the total light.
 //  - Shade.diffuse is E/pi BEFORE albedo and WITHOUT cast shadows.
-//      lamp_only = albedo * ( SSS(diffuse * vis) + transmit ) + specular * vis
-//  - Shade.transmit has come through the body (ear, nostril, finger). It is already diffused: do not
-//    blur it. Do not multiply it by the front-side shadow either, because it is the light behind.
+//      lamp_only = albedo * SSS(diffuse * vis + flesh_glow) + specular * vis
+//  - flesh_glow is light that came through the body (thick.wgsl). It takes no front-side shadow.
 //  - Surface.n is the smooth geometric normal, nDetail is that normal with relief from detail.wgsl.
 
 const PI: f32 = 3.14159265359;
@@ -45,7 +44,6 @@ struct Light {
 
 struct Shade {
   diffuse: vec3f,    // E/pi, before albedo; goes through sss.wgsl on skin
-  transmit: vec3f,   // E/pi through thin parts, before albedo; never blurred
   specular: vec3f,   // radiance, added as it is
 }
 
@@ -140,7 +138,8 @@ fn fuzz(p: vec3f, n: vec3f, v: vec3f, l: Light, tau: f32, g: f32, tint: vec3f) -
   let mo = max(dot(n, v), 0.06); // a pixel at the outline never sees an endless layer
   let ct = -dot(L, v);
   let phase = (1.0 - g * g) / (4.0 * PI * pow(1.0 + g * g - 2.0 * g * ct, 1.5));
-  let layer = mi / (mi + mo) * (1.0 - exp(-tau * (1.0 / mi + 1.0 / mo)));
+  let clear = sat(mi / 0.25); // low sun: hairs stand in each other's shade
+  let layer = clear * mi / (mi + mo) * (1.0 - exp(-tau * (1.0 / mi + 1.0 / mo)));
   return l.rgb / dist2 * tint * (phase * layer);
 }
 
@@ -178,6 +177,7 @@ fn skin_specular(s: Surface, l: Light, nSpec: vec3f) -> vec3f {
   return (one * 0.85 + two * 0.15) * k;
 }
 
+const FLESH_GAIN = 1.6; // albedo multiplies later, but the transmittance already absorbed
 /// Share of light that crosses a slab of flesh of thickness d (metres), per channel.
 /// Diffusion theory with extrapolated boundaries and the skin1 coefficients of Jensen et al. 2001.
 fn flesh_transmittance(d: f32) -> vec3f {
@@ -194,17 +194,14 @@ fn flesh_transmittance(d: f32) -> vec3f {
   return clamp(t, vec3f(0.0), vec3f(1.0));
 }
 
-/// Light arriving at the far side and glowing through: ears, nostrils, fingers. E/pi before albedo.
-fn skin_transmit(s: Surface, l: Light) -> vec3f {
-  if (s.thickness > 0.03) { return vec3f(0.0); }
-  let L = normalize(l.pos - s.pos);
-  let back = sphere_irradiance(s.pos - s.n * s.thickness, -s.n, l);
-  // through the edge of a thin part light also enters from the side
-  let d2 = max(dot(l.pos - s.pos, l.pos - s.pos), 1e-6);
-  let side = l.rgb / (PI * d2) * (0.25 * sat(1.0 - abs(dot(s.n, L))));
-  // albedo multiplies later, but flesh_transmittance already absorbed: undo the average skin colour
-  let keep = 1.0 / max(s.albedo, vec3f(0.12, 0.08, 0.06));
-  return (back + side) * flesh_transmittance(s.thickness) * min(keep, vec3f(3.0));
+/// Light that entered on the lamp's side and glows through `path` metres of flesh: ears, nostrils,
+/// fingers. E/pi before albedo.
+fn flesh_glow(p: vec3f, n: vec3f, path: f32, l: Light) -> vec3f {
+  let d = l.pos - p; let d2 = max(dot(d, d), 1e-6); let c = dot(n, d) / sqrt(d2);
+  // The far side is unseen: part of it always faces the lamp. In front of the terminator the skin's own
+  // diffusion already carries this light.
+  let enter = (0.45 + 0.55 * sat(-c)) * smoothstep(0.1, -0.15, c);
+  return l.rgb / (PI * d2) * enter * flesh_transmittance(path) * FLESH_GAIN;
 }
 
 /// Skin diffuse WITHOUT the sss pass, for the cheap path only: per-channel wrap by curvature
@@ -223,7 +220,6 @@ fn shade_skin(s: Surface, l: Light) -> Shade {
   var o: Shade;
   let nv = sat(dot(s.n, s.view));
   o.diffuse = sphere_irradiance(s.pos, s.nDetail, l) * (1.0 - fresnel(0.028, nv) * 0.5);
-  o.transmit = skin_transmit(s, l);
   o.specular = skin_specular(s, l, s.nDetail)
              + fuzz(s.pos, s.n, s.view, l, 0.012, 0.35, mix(vec3f(1.0), s.albedo / max(lum(s.albedo), 1e-3), 0.4));
   return o;

@@ -4,10 +4,10 @@ import { Gpu, type Sources } from './gpu.ts';
 export interface Lamp { pos: [number, number, number]; radius: number; rgb: [number, number, number]; on?: boolean }
 export interface Settings {
   geoScale: number; rays: number; steps: number; atrous: number; roomDim: number; roomFill: number; bounce: number;
-  detail: number; ambient: number; temporal: number; bloom: number; sssPasses: number;
+  detail: number; ambient: number; temporal: number; bloom: number; sssSamples: number; debug: number;
 }
-export const FILM: Settings = { geoScale: 1, rays: 48, steps: 160, atrous: 1, roomDim: 1, roomFill: 0.004, bounce: 1, detail: 0.15, ambient: 0.6, temporal: 0, bloom: 0.045, sssPasses: 1 };
-export const LIVE: Settings = { ...FILM, geoScale: 0.5, rays: 4, steps: 40, atrous: 3, temporal: 0.75 };
+export const FILM: Settings = { geoScale: 1, rays: 48, steps: 160, atrous: 1, roomDim: 1, roomFill: 0.004, bounce: 1, detail: 0.15, ambient: 0.6, temporal: 0, bloom: 0.045, sssSamples: 64, debug: 0 };
+export const LIVE: Settings = { ...FILM, geoScale: 0.5, rays: 4, steps: 40, atrous: 3, temporal: 0.75, sssSamples: 20 };
 
 /** Face pose in camera space: eye centres, viewing direction, face axes. */
 export interface Face { irises?: ([number, number, number] | null)[]; gaze: number[]; origin: number[]; ipd: number; x: number[]; y: number[] }
@@ -32,7 +32,7 @@ function shardMesh() { const P = [[-0.9, -0.5, 0.1], [0.8, -0.65, -0.1], [0.15, 
   const f = P.map(p => [p[0], p[1], p[2] + t]), b = P.map(p => [p[0], p[1], p[2] - t]); tri(f[0], f[1], f[2]); tri(b[0], b[2], b[1]); for (let k = 0; k < 3; k++) { const m = (k + 1) % 3; tri(f[k], b[k], b[m]); tri(f[k], b[m], f[m]); } return { v, i }; }
 
 export class LightEngine {
-  readonly g: Gpu; private smp: GPUSampler; private uF: GPUBuffer; private uSteps: GPUBuffer[]; private uDirs: GPUBuffer[]; private uBloom: GPUBuffer; private uTemporal: GPUBuffer; private uProps: GPUBuffer; private bInst: GPUBuffer; private meshes: { vb: GPUBuffer; ib: GPUBuffer; count: number }[] = [];
+  readonly g: Gpu; private smp: GPUSampler; private uF: GPUBuffer; private uSteps: GPUBuffer[]; private uSss: GPUBuffer; private uBloom: GPUBuffer; private uTemporal: GPUBuffer; private uProps: GPUBuffer; private bInst: GPUBuffer; private meshes: { vb: GPUBuffer; ib: GPUBuffer; count: number }[] = [];
   private t: Record<string, GPUTexture> = {}; private pyr: { geo: GPUTexture; w: GPUTexture; out: GPUTexture; ow: GPUTexture }[] = [];
   private blD: GPUTexture[] = []; private blU: GPUTexture[] = []; private frame = 0; private histValid = false;
   constructor(readonly device: GPUDevice, src: Sources, readonly w: number, readonly h: number, public s: Settings) {
@@ -41,7 +41,7 @@ export class LightEngine {
     this.uF = g.uniform(80 + 32 * 8 + 16 * 6, 'Frame');
     this.uSteps = [1, 2, 4, 8, 16].map(x => this.fill([x, 0, 0, 0]));
     this.uTemporal = this.fill([0, 0, s.temporal, 0]);
-    this.uDirs = [[1, 0], [0, 1], [0.7071, 0.7071], [0.7071, -0.7071]].map(d => this.fill([...d, 0, 0]));
+    this.uSss = this.fill([s.sssSamples, 1, 0, 0]);
     this.uBloom = this.fill([0.6, 0, 0, 0]);
     this.uProps = g.uniform(16 + 64 * 16, 'Props');
     this.bInst = device.createBuffer({ size: 80 * 256, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -50,7 +50,7 @@ export class LightEngine {
     const Full = (n: string, f: GPUTextureFormat = 'rgba16float') => (this.t[n] = g.tex(w, h, f, n));
     for (const n of ['visP', 'visR', 'tmpA', 'tmpB', 'histP', 'histR', 'dirP', 'dirR', 'irrP', 'geoR']) G(n);
     for (const n of ['bncP', 'bncR']) G(n, 0.25);
-    G('thick', 0.5, 'r32float');
+    G('thick', 0.5, 'r32float'); G('thru', 0.5); G('glow', 0.5);
     for (const n of ['albP', 'albR', 'detN', 'strand', 'lamp', 'mul', 'out16']) Full(n);
     this.t.out = g.tex(w, h, 'rgba8unorm', 'out');
     this.t.roomSoft = g.tex(16, 9);
@@ -74,7 +74,7 @@ export class LightEngine {
     const { g, t, s, smp, uF: F } = this; const on = lamps.slice(0, 4);
     const gw = t.visP.width, gh = t.visP.height, focal = (0.5 * this.h) / Math.tan(fovY / 2);
     const u = new Float32Array(this.uF.size / 4);
-    u.set([this.w, this.h, gw, gh, focal, on.length, this.frame++ % 1024, s.roomDim, s.rays, s.steps, s.roomFill, s.bounce, s.detail, s.ambient, s.temporal, 0, s.bloom, 0, 0, 0]);
+    u.set([this.w, this.h, gw, gh, focal, on.length, this.frame++ % 1024, s.roomDim, s.rays, s.steps, s.roomFill, s.bounce, s.detail, s.ambient, s.temporal, s.debug, s.bloom, 0, 0, 0]);
     on.forEach((l, i) => u.set([...l.pos, l.radius, ...l.rgb, l.on === false ? 0 : 1], 20 + i * 8));
     if (face) { face.irises?.forEach((c, i) => c && u.set([...c, 1], 84 + i * 4)); u.set([...face.gaze, 0, ...face.origin, face.ipd, ...face.x, 0, ...face.y, 0], 92); }
     this.device.queue.writeBuffer(this.uF, 0, u);
@@ -95,7 +95,8 @@ export class LightEngine {
     for (let i = P.length - 2; i >= 0; i--) { g.run(enc, 'fill', 'push', { F, smp, srcGeo: P[i].geo, srcAlpha: P[i].w, srcAux: coarse, outGeo: P[i].out, outW: P[i].ow }, P[i].geo); coarse = P[i].out; }
     const geoP = (t.geoP = P[0].out), geoR = t.geoR;
     g.run(enc, 'copy', 'main', { smp, src: I.roomGeo, dst: geoR }, geoR);
-    g.run(enc, 'thick', 'main', { F, smp, geo: geoP, alpha: I.alpha, outT: t.thick }, t.thick);
+    g.run(enc, 'thick', 'main', { F, smp, geo: geoP, alpha: I.alpha, parts0: I.parts0, outT: t.thick }, t.thick);
+    g.run(enc, 'thick', 'thru', { F, smp, geo: geoP, alpha: I.alpha, thick: t.thick, parts0: I.parts0, parts1: I.parts1, outL: t.thru, outG: t.glow }, t.thru);
 
     // What everything is made of.
     g.run(enc, 'prep', 'main', { F, smp, color: I.color, bgColor: I.roomColor, alpha: I.alpha, geoP, outP: t.albP, outR: t.albR, outN: t.detN, outS: t.strand }, t.albP);
@@ -122,11 +123,10 @@ export class LightEngine {
     g.run(enc, 'light', 'bouncePass', { F, smp, geoP, geoR, vPos: t.vPos, vRad: t.vRad, vNor: t.vNor, outP: t.bncP, outR: t.bncR }, t.bncP);
 
     // Light spreading inside skin.
-    g.run(enc, 'sss', 'main', { F, smp, src: t.dirP, geo: geoP, parts0: I.parts0, parts1: I.parts1, dst: t.tmpA, D: this.uDirs[0] }, t.tmpA);
-    g.run(enc, 'sss', 'main', { F, smp, src: t.tmpA, geo: geoP, parts0: I.parts0, parts1: I.parts1, dst: t.irrP, D: this.uDirs[1] }, t.irrP);
+    g.run(enc, 'sss', 'main', { F, smp, src: t.dirP, geo: geoP, parts0: I.parts0, parts1: I.parts1, dst: t.irrP, S: this.uSss, glow: t.glow }, t.irrP);
 
     g.run(enc, 'compose', 'main', { F, smp, geoP, geoR, visP, visR, albP: t.albP, albR: t.albR, irrP: t.irrP, irrR: t.dirR, bncP: t.bncP, bncR: t.bncR,
-      detN: t.detN, parts0: I.parts0, parts1: I.parts1, thick: t.thick, strand: t.strand, outL: t.lamp }, t.lamp);
+      detN: t.detN, parts0: I.parts0, parts1: I.parts1, thick: t.thick, thru: t.thru, strand: t.strand, outL: t.lamp }, t.lamp);
 
     g.run(enc, 'copy', 'main', { smp, src: I.roomColor, dst: t.roomSoft }, t.roomSoft);
     g.draw(enc, 'props', { F, smp, geoP, geoR, alpha: I.alpha, room: I.roomColor, roomSoft: t.roomSoft, inst: this.bInst }, t.props, t.props,

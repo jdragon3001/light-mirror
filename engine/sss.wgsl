@@ -1,89 +1,57 @@
-// sss.wgsl: light spreading sideways under the skin. One compute pass, no noise, no history.
+// Light spreading sideways under the skin. One pass, no noise, no history.
 //
-// Input is Shade.diffuse * shadow (E/pi, before albedo). Multiply by the picture's albedo AFTER this,
-// so pores and freckles stay sharp. Only skin, lips and hands are touched; everything else is copied.
+// Input is E/pi with shadows, before albedo; the picture's albedo is multiplied in afterwards, so pores and
+// freckles stay sharp. Skin, lips and hands only; everything else is copied.
 //
-// Kernel: normalised diffusion, R(r) = s (e^{-sr} + e^{-sr/3}) / (8 pi r), s per channel
-// (Christensen & Burley 2015), with measured diffuse mean free paths of skin 3.67, 1.37, 0.68 mm
-// (Jensen et al. 2001). Distances are real 3D millimetres from depth, so the blur keeps its true size
-// when the person leans in, and light does not leak across a nose or jaw edge.
+// Kernel: normalised diffusion, R(r) = s (e^{-sr} + e^{-sr/3}) / (8 pi r), s per channel (Christensen &
+// Burley 2015), with measured diffuse mean free paths of skin 3.67, 1.37, 0.68 mm (Jensen et al. 2001).
+// Distances are real 3D millimetres, so the blur keeps its size when the person leans in and light does
+// not leak from nose to cheek.
+//!include common
+struct Sss { samples: f32, scale: f32, pad: vec2f } // 20 live, 64 film ; 1 = real skin
+@group(0) @binding(0) var<uniform> F: Frame;
+@group(0) @binding(1) var smp: sampler;
+@group(0) @binding(2) var src: texture_2d<f32>;
+@group(0) @binding(3) var geo: texture_2d<f32>;
+@group(0) @binding(4) var parts0: texture_2d<f32>;
+@group(0) @binding(5) var parts1: texture_2d<f32>;
+@group(0) @binding(6) var dst: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(7) var<uniform> S: Sss;
+@group(0) @binding(8) var glow: texture_2d<f32>; // light that came through thin flesh
+const DMFP = vec3f(3.67, 1.37, 0.68); // mm
 
-struct SssParams {
-  size: vec2f,       // pixels of the irradiance texture
-  tanHalfFov: vec2f, // x, y
-  scale: f32,        // 1 = real skin; the art control
-  samples: f32,      // 24 live, 64 film
-  pad: vec2f,
-}
-@group(0) @binding(0) var irradiance: texture_2d<f32>;                       // rgb = E/pi * shadow
-@group(0) @binding(1) var depthTex: texture_2d<f32>;                         // r = metres, positive
-@group(0) @binding(2) var partsTex: texture_2d<u32>;                         // r = part id
-@group(0) @binding(3) var outTex: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(4) var<uniform> P: SssParams;
+fn flesh(uv: vec2f) -> f32 { let p = textureSampleLevel(parts0, smp, uv, 0); return clamp(p.x + p.w + textureSampleLevel(parts1, smp, uv, 0).w, 0.0, 1.0); }
 
-const SSS_DMFP = vec3f(3.67, 1.37, 0.68); // mm
-
-fn is_flesh(p: u32) -> bool { return p == 1u || p == 4u || p == 8u; }
-
-/// Radius (in units of 1/s) inside which a share u of the energy falls: the inverse of
-/// 1 - e^{-x}/4 - 3/4 e^{-x/3}. Exact solution (Golubev, SIGGRAPH 2018).
+/// Radius (in 1/s) inside which a share u of the energy falls: exact inverse of
+/// 1 - e^{-x}/4 - 3/4 e^{-x/3} (Golubev, SIGGRAPH 2018).
 fn burley_radius(u: f32) -> f32 {
-  let c = 1.0 - u;
-  let g = 1.0 + 4.0 * c * (2.0 * c + sqrt(1.0 + 4.0 * c * c));
-  let n = pow(g, -1.0 / 3.0);
-  let p = g * n * n;
+  let c = 1.0 - u; let g = 1.0 + 4.0 * c * (2.0 * c + sqrt(1.0 + 4.0 * c * c));
+  let n = pow(g, -1.0 / 3.0); let p = g * n * n;
   return 3.0 * log((1.0 + p + n) / (4.0 * c));
 }
+fn inside(s: vec3f, r: f32) -> vec3f { return 1.0 - 0.25 * exp(-s * r) - 0.75 * exp(-s * r / 3.0); }
 
-fn at(tex: texture_2d<f32>, px: vec2f) -> vec4f {
-  let d = vec2f(textureDimensions(tex));
-  return textureLoad(tex, vec2i(clamp(px / P.size * d, vec2f(0.0), d - 1.0)), 0);
-}
-
-/// Bilinear fetch by hand, so the pass needs no filterable-float feature.
-fn irr(px: vec2f) -> vec3f {
-  let q = px - 0.5; let i = floor(q); let f = q - i;
-  let a = at(irradiance, i + vec2f(0.5, 0.5)).rgb; let b = at(irradiance, i + vec2f(1.5, 0.5)).rgb;
-  let c = at(irradiance, i + vec2f(0.5, 1.5)).rgb; let d = at(irradiance, i + vec2f(1.5, 1.5)).rgb;
-  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-
-@compute @workgroup_size(8, 8)
-fn sss_main(@builtin(global_invocation_id) id: vec3u) {
-  if (any(vec2f(id.xy) >= P.size)) { return; }
-  let c = vec2f(id.xy) + 0.5;
-  let own = at(irradiance, c);
-  let pd = vec2f(textureDimensions(partsTex));
-  let part = textureLoad(partsTex, vec2i(c / P.size * pd), 0).r;
-  if (!is_flesh(part)) { textureStore(outTex, id.xy, own); return; }
-  let z = at(depthTex, c).r;
-  let mmPx = 2000.0 * z * P.tanHalfFov.x / P.size.x;         // millimetres per pixel
-  let s = 3.5 / (SSS_DMFP * max(P.scale, 1e-3));             // 1/mm; 3.5 is Burley's factor at mid albedo
-  let n = i32(P.samples);
-  // the centre pixel's own share is integrated exactly, so fine relief survives in blue and green
-  let r0 = 0.5642 * mmPx;                                     // disc with the area of one pixel
-  let w0 = 1.0 - 0.25 * exp(-s * r0) - 0.75 * exp(-s * r0 / 3.0);
-  var sum = vec3f(0.0);
-  var wsum = vec3f(0.0);
-  let u0 = 1.0 - 0.25 * exp(-s.r * r0) - 0.75 * exp(-s.r * r0 / 3.0);
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let sz = textureDimensions(dst); if (any(id.xy >= sz)) { return; }
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(sz); let own = textureLoad(src, id.xy, 0).rgb + textureSampleLevel(glow, smp, uv, 0).rgb; let k = flesh(uv);
+  if (k < 0.01) { textureStore(dst, id.xy, vec4f(own, 1)); return; }
+  let P = viewPos(F, uv, textureLoad(geo, id.xy, 0).w);
+  let toUV = 0.001 * F.focal / -P.z / F.full;              // uv per millimetre
+  let r0 = 0.5642 / (toUV.x * f32(sz.x));                  // disc with the area of one texel, mm
+  let s = 3.5 / (DMFP * max(S.scale, 1e-3));               // 3.5: Burley's factor at mid albedo
+  // The texel's own share is integrated exactly, so sharp shadows survive in blue and green.
+  let w0 = inside(s, r0); let u0 = w0.r; let n = i32(S.samples);
+  var sum = vec3f(0); var wsum = vec3f(1e-6);
   for (var i = 0; i < n; i++) {
-    // importance-sample the widest channel (red), outside the centre pixel
-    let u = mix(u0, 0.985, (f32(i) + 0.5) / f32(n));
-    let r = burley_radius(u) / s.r;                           // mm
-    let phi = f32(i) * 2.39996323;
-    let q = c + vec2f(cos(phi), sin(phi)) * r / mmPx;
-    if (any(q < vec2f(0.0)) || any(q >= P.size)) { continue; }
-    let dz = (at(depthTex, q).r - z) * 1000.0;
-    let r3 = sqrt(r * r + dz * dz);
-    // stops at edges: other materials do not feed skin
-    let qp = textureLoad(partsTex, vec2i(q / P.size * pd), 0).r;
-    let keep = f32(is_flesh(qp));
+    // Sample the widest channel (red); the others reweight. Golden-angle spiral.
+    let u = mix(u0, 0.985, (f32(i) + 0.5) / f32(n)); let r = burley_radius(u) / s.r; let phi = f32(i) * 2.39996323;
+    let q = uv + vec2f(cos(phi), sin(phi)) * r * toUV;
+    if (any(q < vec2f(0)) || any(q > vec2f(1))) { continue; }
+    let r3 = max(distance(viewPos(F, q, textureSampleLevel(geo, smp, q, 0).w), P) * 1000.0, r);
     let pdf = s.r * (exp(-s.r * r) + exp(-s.r * r / 3.0)) / r;
-    let w = s * (exp(-s * r3) + exp(-s * r3 / 3.0)) / r3 / pdf * keep;
-    sum += irr(q) * w;
-    wsum += w;
+    let w = s * (exp(-s * r3) + exp(-s * r3 / 3.0)) / r3 / pdf * flesh(q);
+    sum += (textureSampleLevel(src, smp, q, 0).rgb + textureSampleLevel(glow, smp, q, 0).rgb) * w; wsum += w;
   }
-  // samples share what lies outside the centre pixel
-  let side = select(own.rgb, sum / max(wsum, vec3f(1e-6)), wsum.r > 1e-6);
-  textureStore(outTex, id.xy, vec4f(mix(side, own.rgb, w0), own.a));
+  let side = select(own, sum / wsum, wsum.r > 1e-4);
+  textureStore(dst, id.xy, vec4f(mix(own, mix(side, own, w0), k), 1));
 }
