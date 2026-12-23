@@ -20,7 +20,7 @@ def N(nt, kind, **kw):
         else: n.inputs[k.replace('_', ' ')].default_value = v
     return n
 def img(path, colour=True):
-    i = bpy.data.images.load(path, check_existing=True); i.colorspace_settings.name = 'sRGB' if colour else 'Non-Color'; return i
+    i = bpy.data.images.load(path, check_existing=True); i.colorspace_settings.name = ('Linear Rec.709' if path.endswith('.exr') else 'sRGB') if colour else 'Non-Color'; return i
 def tex(nt, path, colour=True, vec=None, box=False):
     t = N(nt, 'TexImage'); t.image = img(path, colour)
     if box: t.projection = 'BOX'; t.projection_blend = 0.25
@@ -176,7 +176,6 @@ def reset():
     for d in pr.devices: d.use = d.type == 'METAL'
     s.cycles.device = 'GPU'; s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage = W, H, 100
     s.render.use_persistent_data = True; s.cycles.use_auto_tile = False
-    s.view_settings.view_transform = 'Raw' if False else s.view_settings.view_transform
     s.cycles.max_bounces = 10; s.cycles.diffuse_bounces = 5; s.cycles.glossy_bounces = 5; s.cycles.transmission_bounces = 8; s.cycles.transparent_max_bounces = 24
     s.cycles.caustics_reflective = False; s.cycles.caustics_refractive = False; s.cycles.sample_clamp_indirect = 8.0; s.cycles.blur_glossy = .5
     s.cycles.use_light_tree = True; s.cycles.pixel_filter_type = 'BLACKMAN_HARRIS'; s.cycles.filter_width = 1.5
