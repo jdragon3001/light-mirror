@@ -61,7 +61,7 @@ def tag_aovs(mat, part=None, albedo=None, mask=None, part2=None, lens=False):
         if p: s = p.inputs['Base Color']; albedo = s.links[0].from_socket if s.is_linked else tuple(s.default_value)
     if albedo is not None: aov('albedo', col=albedo)
 
-def fabric(name, texset, scale=6.0, tint=None, sheen=0.3, rough=None, bump=0.4, sat=1.0, part='cloth'):
+def fabric(name, texset, scale=6.0, tint=None, sheen=0.3, rough=None, bump=0.9, sat=1.0, part='cloth'):
     m, nt, out = new_mat(name); d = os.path.join(PH, texset)
     f = lambda k: next((os.path.join(d, x) for x in sorted(os.listdir(d)) if x.startswith(k)), None)
     co = N(nt, 'TexCoord'); mp = N(nt, 'Mapping'); mp.inputs['Scale'].default_value = (scale,) * 3
@@ -78,7 +78,7 @@ def fabric(name, texset, scale=6.0, tint=None, sheen=0.3, rough=None, bump=0.4, 
         p.inputs['Roughness'].default_value = rough
     p.inputs['Sheen Weight'].default_value = sheen; p.inputs['Sheen Roughness'].default_value = 0.5; p.inputs['Specular IOR Level'].default_value = 0.3
     if f('disp') and bump:
-        b = N(nt, 'Bump'); b.inputs['Strength'].default_value = bump; b.inputs['Distance'].default_value = 0.002
+        b = N(nt, 'Bump'); b.inputs['Strength'].default_value = bump; b.inputs['Distance'].default_value = 0.004
         nt.links.new(tex(nt, f('disp'), False, v, True).outputs[0], b.inputs['Height']); nt.links.new(b.outputs[0], p.inputs['Normal'])
     nt.links.new(p.outputs[0], out.inputs[0]); tag_aovs(m, part, col); return m
 
@@ -157,6 +157,7 @@ def ph_model(name, loc, rotz=0.0, scale=1.0, only=None, drop=()):
     for o in new:
         if (only and not any(k in o.name for k in only)) or any(k in o.name for k in drop): bpy.data.objects.remove(o); continue
         if o.parent is None: o.parent = root
+        for m in (o.data.materials if o.type == 'MESH' else ()): m and tag_aovs(m)
     root.location = loc; root.rotation_euler = (0, 0, rotz); root.scale = (scale,) * 3; return root
 def subdiv(o, n=1):
     m = o.modifiers.new('sub', 'SUBSURF'); m.levels = n; m.render_levels = n; m.subdivision_type = 'CATMULL_CLARK'

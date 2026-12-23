@@ -112,6 +112,8 @@ def mh_human(macro, garment, targets={}, arm=38, gsub=1):
     for s_ in 'lr': e = V[grp(f'helper-{s_}-eye')]; info[s_] = ((e.min(0) + e.max(0)) / 2, (e.max(0) - e.min(0)).mean() / 2)
     info['groups'] = {k: grp(k) for k in ('body', 'scalp', 'lips', 'ears')}; bpy.data.objects.remove(h); bpy.data.objects.remove(g) if g else None; bpy.data.objects.remove(rig); return B, G, info
 def dress(G, mat, thick=.0028):
+    import bmesh
+    bm = bmesh.new(); bm.from_mesh(G.data); bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=6); bm.to_mesh(G.data); bm.free()  # button slit
     for p in G.data.polygons: p.use_smooth = True
     setmat(G, mat); s = G.modifiers.new('sub', 'SUBSURF'); s.levels = s.render_levels = 2; t = G.modifiers.new('sol', 'SOLIDIFY'); t.thickness = thick; t.offset = 1
     tx = bpy.data.textures.new('fold', 'CLOUDS'); tx.noise_scale = .07; tx.noise_depth = 2; d = G.modifiers.new('fold', 'DISPLACE'); d.texture = tx; d.strength = .010; d.mid_level = .5; G.modifiers.move(2, 1)
@@ -155,12 +157,12 @@ EYE = Vector((0, .62, 1.115))
 CAM = Vector((0, 0, 1.04))
 
 # ---------- subjects
-def emily(tone='fair', eye=EYE, hair='wWavy', garment='toigo_fisherman_sweater/toigo_fisherman_sweater.mhclo', cloth=('knitted_fleece', 5.0, (.33, .05, .045)), melanin=.72, red=.45, iris=(.10, .13, .07), key=None, glasses=False, warp=None):
+def emily(tone='fair', eye=EYE, hair='wWavy', garment='toigo_fisherman_sweater/toigo_fisherman_sweater.mhclo', cloth=('knitted_fleece', 5.0, (.33, .05, .045)), melanin=.72, red=.45, iris=(.085, .092, .06), key=None, glasses=False, warp=None):
     before = set(bpy.data.objects); bpy.ops.wm.obj_import(filepath=SRC + '/emily/obj/x/Emily_2_1.obj', use_split_objects=True, use_split_groups=True); O = {o.name: o for o in bpy.data.objects if o not in before}
     c = [Vector((-3.631, -2.45, 9.014)), Vector((2.363, -2.03, 9.288))]; mid = (c[0] + c[1]) / 2
     M = Matrix.Translation(eye) @ Matrix.Rotation(math.radians(-4.0), 4, 'Z') @ Matrix.Rotation(math.radians(2.6 - .8), 4, 'Y') @ Matrix.Diagonal((.01 * (warp or 1), .01, .01, 1)) @ Matrix.Translation(-mid)
     for o in O.values(): o.data.transform(o.matrix_world); o.matrix_world = Matrix(); o.data.transform(M); o.data.update()
-    head = O['Emily_head']; [bpy.data.objects.remove(O[k]) for k in list(O) if k.startswith('Eye_Inner') or k.startswith('Eye_Outter')]; eyes = [eyeball(M @ q, .0163, CAM, iris) for q in c]
+    head = O['Emily_head']; [bpy.data.objects.remove(O[k]) for k in list(O) if k.startswith('Eye_Inner') or k.startswith('Eye_Outter')]; eyes = [eyeball(M @ q, .0163, CAM, iris, .0066) for q in c]
     alb = CACHE + '/emily_albedo.exr'; T = dict(fair=dict(), olive=dict(gamma=1.12, tint=(.80, .72, .62)), deep=dict(gamma=1.25, tint=(.40, .285, .215)))[tone]
     setmat(head, skin('skin_' + tone, alb, bump_img=CACHE + '/emily_pores.png', bump_mm=.55, pores=.6, lips=CACHE + '/emily_lips.png', rough=(.50, .30) if tone != 'deep' else (.44, .27), lobe=.25, radius=dict(fair=(1, .30, .16), olive=(.9, .27, .14), deep=(.75, .22, .11))[tone], **T)); subdiv(head, 2)
     setmat(O['Eye_Lashes'], hair_mat('lash', .97, .1, .3)); setmat(O['Eye_Plica'], film_mat())

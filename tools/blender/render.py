@@ -4,30 +4,21 @@ import sys, os, json, math; sys.path.insert(0, os.path.dirname(os.path.abspath(_
 from lib import *; import lib, people, time
 A = sys.argv[sys.argv.index('--') + 1:]; name, what = A[0], A[1].split('+'); spp = int(A[2]) if len(A) > 2 else 64; pct = int(A[3]) if len(A) > 3 else 100
 out = os.path.join(ROOT, 'data', 'truth', name) if len(A) < 5 else os.path.abspath(A[4]); os.makedirs(out + '/raw', exist_ok=True); t0 = time.time()
-s = reset(); s.render.resolution_percentage = pct; cam = camera(); R, amb = room(); room_objs = set(bpy.data.objects); S = people.SUBJECTS[name]() if name != 'room' else None; L = lamp(); bpy.context.view_layer.update(); print('BUILD', round(time.time() - t0, 1), 's')
+s = reset(); s.render.resolution_percentage = pct; ROOM_ONLY = name.startswith('room'); cam = camera(1.12, -16.0) if ROOM_ONLY else camera(); R, amb = room(desk_y1=.95 if ROOM_ONLY else .52); room_objs = set(bpy.data.objects); S = people.SUBJECTS[name]() if not ROOM_ONLY else None; L = lamp(); bpy.context.view_layer.update(); print('BUILD', round(time.time() - t0, 1), 's')
 if S: S['all'] = [o for o in bpy.data.objects if o not in room_objs and o != L]; S['eye_films'] = [o for o in S['all'] if o.name.startswith('eye_film')]; S['eyeballs'] = [o for o in S['all'] if o.name.startswith('eye_in')]
 def lights(a, l):
     for o in amb: o.hide_render = not a
     L.hide_render = not l
 def go(f, **k): t = time.time(); still(out + '/' + f, k.pop('spp', spp), **k); print('DONE', f, round(time.time() - t, 1), 's', flush=True)
-C = S['centre'] if S else Vector((0, .695, 1.115)); P = lamp_positions(C)
-if 'preview' in what:
-    lights(True, False); go('raw/p_ambient.exr')
-    lights(False, True)
-    for i in (2, 6, 17): L.location = P[i][0]; go('raw/p_%02d.exr' % i)
-if 'ambient' in what: lights(True, False); go('ambient.exr')
-if 'room' in what:
-    for o in S['all']: o.hide_render = True
-    lights(True, False); go('bg_ambient.exr')
-    for o in S['all']: o.hide_render = False
-for w in what:
-    if w.startswith('lamps'):
-        ids = [int(x) for x in w[6:].split(',')] if ':' in w else range(24); lights(False, True)
-        for i in ids: L.location = P[i][0]; go('lamp_%02d.exr' % i)
+C = S['centre'] if S else Vector((0, .62, 1.12)); P = lamp_positions(C)
+json.dump(dict(formula='radiance = lamp_XX.exr * rgb_intensity(W/sr); E = I * max(dot(n,l),0) / d^2; diffuse radiance = albedo/pi * E', radius=LAMP_R, intensity=[1, 1, 1], lamps=[dict(file='lamp_%02d.exr' % i, pos=to_cam(p), radius=LAMP_R, rgb=[1, 1, 1], azimuth=a_, elevation=e_, distance=r_) for i, (p, a_, e_, r_) in enumerate(P)]), open(out + '/lamps.json', 'w'), indent=1)
 def layers(path):
     import OpenImageIO as oi
-    i = oi.ImageInput.open(path); n = i.spec().channelnames; a = np.asarray(i.read_image(0, 0, 0, len(n), 'float'), np.float32).reshape(i.spec().height, i.spec().width, -1); i.close(); d = {}
-    for k, c in enumerate(n): q = c.split('.'); d.setdefault(q[-2], {})[q[-1]] = a[..., k]
+    i = oi.ImageInput.open(path); d = {}; m = 0
+    while i.seek_subimage(m, 0):  # Blender 5.3 writes one EXR part per pass
+        sp = i.spec(); n = sp.channelnames; a = np.asarray(i.read_image(m, 0, 0, len(n), 'float'), np.float32).reshape(sp.height, sp.width, -1); m += 1
+        for k, c in enumerate(n): q = c.split('.'); d.setdefault(q[-2], {})[q[-1]] = a[..., k]
+    i.close()
     return d
 def vec(d, k): c = d[k]; return np.stack([c[x] for x in (('X', 'Y', 'Z') if 'X' in c else ('R', 'G', 'B'))], -1)
 def val(d, k): return next(iter(d[k].values()))
@@ -42,12 +33,13 @@ if 'truth' in what:
     if films:  # the wet eye surface, not the iris under it, is what mirrors the lamp
         solid = plain('film_solid', (.5, .5, .5)); tag = [(o, o.data.materials[0]) for o in S['eye_films']]
         for o, m in tag: o.data.materials[0] = solid; o.hide_render = False
-        e = pt('eye.exr', 1); isfilm = np.abs(val(e, 'part_3') - val(a, 'part_3')) > .5; [o.data.materials.__setitem__(0, m) for o, m in tag]; [setattr(o, 'hide_render', True) for o, m in tag]
+        e = pt('eye.exr', 1); [o.data.materials.__setitem__(0, m) for o, m in tag]; [setattr(o, 'hide_render', True) for o, m in tag]
     cov = np.stack([val(c, 'part_%d' % i) for i in range(1, 9)], -1); alpha = np.clip(cov.sum(-1), 0, 1); part = np.where(alpha >= .5, cov.argmax(-1) + 1, 0); N_ = cn(vec(a, 'nsmooth')); Z = val(a, 'Depth').copy(); Nf = cn(vec(a, 'Normal'))
     if films: k = part == 3; N_[k] = cn(vec(e, 'nsmooth'))[k]; Z[k] = val(e, 'Depth')[k]; Nf[k] = N_[k]
     if S:
         for o in body: o.hide_render = True
         b = pt('room.exr', 1); bc = pt('room_cover.exr', 32); dump('bg_depth.f32', val(b, 'Depth')); dump('bg_normal.f32', cn(vec(b, 'nsmooth'))); dump('bg_albedo.f32', vec(bc, 'albedo'))
+    else: dump('bg_depth.f32', Z); dump('bg_normal.f32', N_); dump('bg_albedo.f32', vec(c, 'albedo'))
     dump('depth.f32', Z); dump('normal.f32', N_); dump('normal_fine.f32', Nf); dump('alpha.f32', alpha); dump('parts.u8', part, 'u1'); dump('coverage.f32', cov); dump('albedo.f32', vec(c, 'albedo'))
     h, w = Z.shape; json.dump(dict(width=w, height=h, fovY=float(cam.data.angle_y), maps={k: [w, h] for k in ('depth', 'normal', 'normal_fine', 'alpha', 'parts', 'albedo', 'coverage')}, source='Blender %s Cycles, tools/blender/render.py, subject %s' % (bpy.app.version_string, name),
         camera_world=[list(r) for r in cam.matrix_world], eyes=[to_cam(o.matrix_world.translation) for o in (S['eyeballs'] if S else [])], head_centre=to_cam(C),
@@ -55,7 +47,19 @@ if 'truth' in what:
         desk_corners=[to_cam((x, y, R['desk_z'])) for x in R['desk_x'] for y in R['desk_y']], units='metres, camera space +x right +y up +z to viewer'), open(out + '/meta.json', 'w'), indent=1)
     for o in (S['all'] if S else []): o.hide_render = False
     passes(False); s.cycles.max_bounces = mb; s.cycles.filter_width = f0
-json.dump(dict(formula='radiance = lamp_XX.exr * rgb_intensity(W/sr); E = I * max(dot(n,l),0) / d^2; diffuse radiance = albedo/pi * E', radius=LAMP_R, intensity=[1, 1, 1], lamps=[dict(file='lamp_%02d.exr' % i, pos=to_cam(p), radius=LAMP_R, rgb=[1, 1, 1], azimuth=a_, elevation=e_, distance=r_) for i, (p, a_, e_, r_) in enumerate(P)]), open(out + '/lamps.json', 'w'), indent=1)
+if 'preview' in what:
+    lights(True, False); go('raw/p_ambient.exr')
+    lights(False, True)
+    for i in (2, 6, 17): L.location = P[i][0]; go('raw/p_%02d.exr' % i)
+if 'ambient' in what: lights(True, False); go('ambient.exr'); [__import__('shutil').copy(out + '/ambient.exr', out + '/bg_ambient.exr') for _ in [0] if not S]
+if 'room' in what and S:
+    for o in S['all']: o.hide_render = True
+    lights(True, False); go('bg_ambient.exr')
+    for o in S['all']: o.hide_render = False
+for w in what:
+    if w.startswith('lamps'):
+        ids = [int(x) for x in w[6:].split(',')] if ':' in w else range(24); lights(False, True)
+        for i in ids: L.location = P[i][0]; go('lamp_%02d.exr' % i)
 for w in what:
     if not w.startswith('clip'): continue
     # gentle head motion: everything above the neck turns about the neck, blended out towards the shoulders; the lamp goes round slowly
