@@ -1,7 +1,7 @@
 // Every lamp he can pick. Each is a small recipe: time and the place he holds it -> up to four sphere lights.
 import type { Lamp, V3 } from './types.ts';
 export function kelvin(k: number): V3 { const t = k / 100; const r = t <= 66 ? 255 : 329.7 * (t - 60) ** -0.1332, g = t <= 66 ? 99.47 * Math.log(t) - 161.12 : 288.1 * (t - 60) ** -0.0755, b = t >= 66 ? 255 : t <= 19 ? 0 : 138.5 * Math.log(t - 10) - 305;
-  const l = [r, g, b].map(c => (Math.min(255, Math.max(0, c)) / 255) ** 2.2); const y = 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]; return l.map(c => c / y) as V3; }
+  const l = [r, g, b].map(c => (Math.min(255, Math.max(0, c)) / 255) ** 2.2); const y = 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]; return l.map(c => (c / y) ** 0.72) as V3; } // a camera half adapts to a warm lamp, so the colour is held back
 const noise = (t: number, s: number) => { const i = Math.floor(t), f = t - i, h = (n: number) => { const x = Math.sin(n * 127.1 + s * 311.7) * 43758.5453; return x - Math.floor(x); }; const u = f * f * (3 - 2 * f); return h(i) * (1 - u) + h(i + 1) * u; };
 const flicker = (t: number, s = 0) => 0.72 + 0.2 * noise(t * 2.3, s) + 0.16 * noise(t * 7.1, s + 5) + 0.08 * noise(t * 19, s + 9) - 0.25 * Math.max(0, noise(t * 0.9, s + 2) - 0.8) * 5 * noise(t * 13, s);
 const lamp = (p: V3, radius: number, c: V3, i: number): Lamp => ({ pos: p, radius, rgb: [c[0] * i, c[1] * i, c[2] * i] });
