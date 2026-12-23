@@ -81,7 +81,7 @@ export class NoiseMeter {
   }
   profile(): Profile {
     const known = this.sum.map((s, i) => ({ i, n: s[0], r: [1, 2, 3].map(c => Math.log(Math.max(Math.sqrt(s[c] / Math.max(s[0], 1)), 1e-4) / PRIOR[i][c - 1])) })).filter(k => k.n >= 6);
-    const sigma = PRIOR.map((p, i) => { if (!known.length) return p.map(v => v * 0.7); const a = known.filter(k => k.i <= i).pop(), b = known.find(k => k.i >= i), f = a && b && a !== b ? (i - a.i) / (b.i - a.i) : 0; return p.map((v, c) => v * Math.exp(a && b ? a.r[c] * (1 - f) + b.r[c] * f : (a ?? b)!.r[c])); });
+    const sigma = PRIOR.map((p, i) => { if (!known.length) return p.map(v => v * 0.35); /* nothing measured yet: guess low, or the cleaner takes pores for noise */ const a = known.filter(k => k.i <= i).pop(), b = known.find(k => k.i >= i), f = a && b && a !== b ? (i - a.i) / (b.i - a.i) : 0; return p.map((v, c) => v * Math.exp(a && b ? a.r[c] * (1 - f) + b.r[c] * f : (a ?? b)!.r[c])); });
     let w = 0, n = 0, f = 0; for (const s of this.sum) { w += s[0]; n += s[4]; f += s[1]; } const pr = priorPsd();
     const enough = this.psdN.map(x => x >= 6); const psd = [0, 1].map(k => (enough[k] ? this.psd[k] : enough[1 - k] ? this.psd[1 - k] : pr[k]).map(p => p.slice()));
     return { sigma, rho: f > 0 ? Math.min(0.92, Math.max(0, 1 - n / f)) : 0.2, psd, measured: Math.min(1, w / 200) };

@@ -45,8 +45,9 @@ fn mayBeDark(P: vec3f, lips: f32) -> f32 {
   let q = (P - F.faceO.xyz) / F.faceO.w; let x = abs(dot(q, F.faceX.xyz)); let y = dot(q, F.faceY.xyz);
   let brow = band(y, 0.16, 0.62, 0.06) * band(x, 0.08, 1.02, 0.06); let beard = band(y, -2.25, -0.86, 0.08) * (1.0 - smoothstep(1.2, 1.35, x));
   let burn = band(y, -1.6, 0.1, 0.1) * band(x, 0.98, 1.3, 0.06); let lids = 0.6 * band(y, -0.2, 0.18, 0.06) * band(x, 0.12, 0.85, 0.06);
+  let lipHair = band(y, -1.1, -0.72, 0.05) * (1.0 - smoothstep(0.5, 0.66, x)); // moustache
   let nose = band(y, -0.88, -0.6, 0.05) * (1.0 - smoothstep(0.28, 0.36, x));
-  return max(lips, max(max(max(brow, beard), max(burn, lids)), nose) * (1.0 - smoothstep(1.6, 2.4, length(q))));
+  return max(lips, max(max(max(brow, max(beard, lipHair)), max(burn, lids)), nose) * (1.0 - smoothstep(1.6, 2.4, length(q))));
 }
 const LIFT = 2.5; // keeps squares small enough to subtract
 fn bodySkin(uv: vec2f) -> f32 { let p = textureSampleLevel(parts0, smp, uv, 0); return clamp(p.x + p.w + textureSampleLevel(parts1, smp, uv, 0).w, 0.0, 1.0) * smoothstep(0.85, 0.98, textureSampleLevel(alpha, smp, uv, 0).x); }
@@ -114,30 +115,45 @@ fn skinAt(uv: vec2f) -> f32 { return clamp(textureSampleLevel(parts0, smp, uv, 0
   textureStore(outN, id.xy, vec4f(n / max(w, 1e-4), lum(all) / 64.0));
 }
 
-@compute @workgroup_size(1) fn solve() {
-  let sz = vec2i(textureDimensions(patC)); var x: array<vec3f, 9>; var mean = vec3f(0); var W = 0.0; var hot = 0.0;
-  for (var y = 0; y < sz.y; y++) { for (var i = 0; i < sz.x; i++) { let c = textureLoad(patC, vec2i(i, y), 0); mean += c.rgb * c.a; W += c.a; hot += pow(textureLoad(patN, vec2i(i, y), 0).a, 6.0); } }
-  mean /= max(W, 1e-3); let m = max(lum(mean), 1e-3); x[0] = mean;
-  if (W > 4.0) {
-    // Three rounds: patches far below the fit are beard, brow or cast shadow and count less each time.
-    for (var r = 0; r < 3; r++) {
-      var A: array<array<f32, 9>, 9>; var b: array<vec3f, 9>;
-      for (var y = 0; y < sz.y; y++) { for (var i = 0; i < sz.x; i++) {
-        let c = textureLoad(patC, vec2i(i, y), 0); if (c.a < 0.3) { continue; }
-        let f = sh(normalize(textureLoad(patN, vec2i(i, y), 0).xyz + vec3f(0, 0, 1e-4)));
-        var w = c.a; if (r > 0) { var e = vec3f(0); for (var k = 0; k < 9; k++) { e += x[k] * f[k]; } let d = (lum(c.rgb) - lum(e)) / (m * select(0.25, 0.15, lum(c.rgb) < lum(e))); w /= 1.0 + d * d; }
-        for (var k = 0; k < 9; k++) { b[k] += c.rgb * f[k] * w; for (var j = 0; j <= k; j++) { A[k][j] += f[k] * f[j] * w; } } } }
+// 32 threads each add up a share of the patches; thread 0 solves. One thread alone took longer than the rest of the skin work together.
+const TH = 32u; const TRI = 45u;
+var<workgroup> gs: array<array<vec4f, 4>, 32>;            // plain sums per thread
+var<workgroup> gA: array<array<f32, 45>, 32>; var<workgroup> gb: array<array<vec3f, 9>, 32>;
+var<workgroup> gx: array<vec3f, 9>; var<workgroup> gm: vec4f; // the fit so far; mean colour, weight
+@compute @workgroup_size(32) fn solve(@builtin(local_invocation_index) me: u32) {
+  let sz = vec2i(textureDimensions(patC)); let cells = u32(sz.x * sz.y); var S = array<vec4f, 4>();
+  for (var c = me; c < cells; c += TH) { let q = vec2i(i32(c) % sz.x, i32(c) / sz.x); let p = textureLoad(patC, q, 0); S[0] += vec4f(p.rgb * p.a, p.a); S[1].x += pow(textureLoad(patN, q, 0).a, 6.0); }
+  let ls = vec2i(textureDimensions(lev)); // colour and brightness of this person's well-lit skin
+  for (var c = me; c < u32(ls.x * ls.y); c += TH) { let q = vec2i(i32(c) % ls.x, i32(c) / ls.x); S[2] += vec4f(textureLoad(levC, q, 0).rgb, textureLoad(lev, q, 0).y); }
+  gs[me] = S; workgroupBarrier();
+  if (me == 0u) { var t = vec4f(0); for (var k = 0u; k < TH; k++) { t += gs[k][0]; } let mu = t.rgb / max(t.a, 1e-3); gm = vec4f(mu, t.a); gx[0] = mu; for (var k = 1; k < 9; k++) { gx[k] = vec3f(0); } }
+  workgroupBarrier();
+  let mean0 = gm.rgb; let W = gm.a; let m = max(lum(mean0), 1e-3);
+  // Three rounds: patches far below the fit are beard, brow or cast shadow and count less each time.
+  for (var r = 0; r < 3; r++) {
+    var A = array<f32, 45>(); var b = array<vec3f, 9>(); let x = gx;
+    for (var c0 = me; c0 < cells; c0 += TH) {
+      let q = vec2i(i32(c0) % sz.x, i32(c0) / sz.x); let c = textureLoad(patC, q, 0); if (c.a < 0.3) { continue; }
+      let f = sh(normalize(textureLoad(patN, q, 0).xyz + vec3f(0, 0, 1e-4)));
+      var w = c.a; if (r > 0) { var e = vec3f(0); for (var k = 0; k < 9; k++) { e += x[k] * f[k]; } let d = (lum(c.rgb) - lum(e)) / (m * select(0.25, 0.15, lum(c.rgb) < lum(e))); w /= 1.0 + d * d; }
+      var t = 0u; for (var k = 0; k < 9; k++) { b[k] += c.rgb * f[k] * w; for (var j = 0; j <= k; j++) { A[t] += f[k] * f[j] * w; t++; } } }
+    gA[me] = A; gb[me] = b; workgroupBarrier();
+    if (me == 0u && W > 4.0) {
+      var M: array<array<f32, 9>, 9>; var y: array<vec3f, 9>;
+      for (var k = 0; k < 9; k++) { for (var h = 0u; h < TH; h++) { y[k] += gb[h][k]; for (var j = 0; j <= k; j++) { M[k][j] += gA[h][k * (k + 1) / 2 + j]; } } }
       // The camera sees few directions: hold what it cannot see near plain, even light.
-      for (var k = 1; k < 9; k++) { A[k][k] += W * select(0.02, 0.06, k > 3); } A[0][0] += 1e-3;
+      for (var k = 1; k < 9; k++) { M[k][k] += W * select(0.02, 0.06, k > 3); } M[0][0] += 1e-3;
       for (var k = 0; k < 9; k++) { for (var j = 0; j <= k; j++) { // Cholesky
-        var s = A[k][j]; for (var q = 0; q < j; q++) { s -= A[k][q] * A[j][q]; }
-        if (k == j) { A[k][k] = sqrt(max(s, 1e-6)); } else { A[k][j] = s / A[j][j]; } } }
-      for (var k = 0; k < 9; k++) { var s = b[k]; for (var q = 0; q < k; q++) { s -= A[k][q] * x[q]; } x[k] = s / A[k][k]; }
-      for (var k = 8; k >= 0; k--) { var s = x[k]; for (var q = k + 1; q < 9; q++) { s -= A[q][k] * x[q]; } x[k] = s / A[k][k]; }
+        var s = M[k][j]; for (var q = 0; q < j; q++) { s -= M[k][q] * M[j][q]; }
+        if (k == j) { M[k][k] = sqrt(max(s, 1e-6)); } else { M[k][j] = s / M[j][j]; } } }
+      for (var k = 0; k < 9; k++) { var s = y[k]; for (var q = 0; q < k; q++) { s -= M[k][q] * y[q]; } y[k] = s / M[k][k]; }
+      for (var k = 8; k >= 0; k--) { var s = y[k]; for (var q = k + 1; q < 9; q++) { s -= M[q][k] * y[q]; } y[k] = s / M[k][k]; }
+      gx = y;
     }
+    workgroupBarrier();
   }
-  // Colour and brightness of this person's well-lit skin.
-  var tone = vec4f(0); let ls = vec2i(textureDimensions(lev)); for (var y = 0; y < ls.y; y++) { for (var i = 0; i < ls.x; i++) { let c = textureLoad(levC, vec2i(i, y), 0).rgb; tone += vec4f(c, textureLoad(lev, vec2i(i, y), 0).y); } }
+  if (me != 0u) { return; }
+  let x = gx; let mean = mean0; var tone = vec4f(0); var hot = 0.0; for (var k = 0u; k < TH; k++) { tone += gs[k][2]; hot += gs[k][1].x; }
   let peak = log(lum(tone.rgb) / max(tone.a, 1e-4) + 1e-9) / 4.0; let hue = tone.rgb / max(lum(tone.rgb), 1e-9);
   // White level: what a white sheet would read. Set by hand, or guessed from the brightest patches and held
   // to values that leave the skin a possible albedo.
@@ -178,7 +194,7 @@ fn spot(uv: vec2f, tone: vec3f) -> Spot {
   let m = mix(soft / 9.0, c.a, smoothstep(0.6, 0.9, k.x));
   return Spot(k.x * (m + LIFT) + k.y - LIFT, k.x, smoothstep(0.3, 0.8, g.z), clamp(h.rgb - h.a * log(tone), vec3f(-0.7), vec3f(0.7)));
 }
-fn pigment(s: Spot, l: vec4f, peak: f32) -> vec3f { let e = s.b - l.x; let d = min(e + 0.22, 0.0) * 1.12; /* small steps are light, not pigment */ return s.known * clamp(d, -1.9, 0.0) * smoothstep(-3.2, -2.3, e) * smoothstep(-3.0, -2.2, l.y - peak) + s.hue; }
+fn pigment(s: Spot, l: vec4f, peak: f32) -> vec3f { let e = s.b - l.x; let d = min(e + 0.06, 0.0) * 1.03; /* small steps are light, not pigment */ return s.known * clamp(d, -1.9, 0.0) * smoothstep(-3.2, -2.3, e) * smoothstep(-3.0, -2.2, l.y - peak) + s.hue; }
 fn cleanSkin(uv: vec2f, P: vec3f, lips: f32, white: f32) -> vec3f {
   let tone = textureLoad(fit, vec2i(11, 0), 0).rgb; let peak = textureLoad(fit, vec2i(12, 0), 0).x; let s = spot(uv, tone); let l = textureSampleLevel(lev, smp, uv, 0); let zone = mayBeDark(P, lips);
   var pig = pigment(s, l, peak);
@@ -187,7 +203,7 @@ fn cleanSkin(uv: vec2f, P: vec3f, lips: f32, white: f32) -> vec3f {
     if (all(um > vec2f(0)) && all(um < vec2f(1))) { let lm = textureSampleLevel(lev, smp, um, 0);
       let t = smoothstep(0.15, 0.7, lm.y - l.y) * lm.z * smoothstep(0.7, 0.95, bodySkin(um)) * (1.0 - smoothstep(0.012, 0.03, abs(textureSampleLevel(geoP, smp, um, 0).w + M.z))); /* the mirror point must be in view, not behind the jaw or ear */ if (t > 0.0) { pig = mix(pig, pigment(spot(um, tone), lm, peak), t); } }
   }
-  let L0 = textureSampleLevel(base, smp, uv, 0).a; let noise = 0.0025 * exp(-L0) + 0.01; let fine = s.known * min(exp(L0) / max(exp(L0) - 0.004, 1e-4), 1.6) * (L0 - s.b) / (1.0 + noise * noise / 0.0144);
+  let L0 = textureSampleLevel(base, smp, uv, 0).a; let noise = 0.0025 * exp(-L0) + 0.005; /* what the cleaner leaves behind */ let fine = s.known * min(exp(L0) / max(exp(L0) - 0.004, 1e-4), 1.6) * (L0 - s.b) / (1.0 + noise * noise / 0.0144);
   let level = clamp(exp(peak) / (1.25 * white), 0.05, 0.38);
   return tone * level * exp(mix(s.hue * mix(0.8, 1.0, zone) * clamp(1.0 - 1.5 * s.edge, 0.0, 1.0), pig, zone) + fine);
 }
@@ -212,14 +228,19 @@ fn grad(p: vec2i, s: i32) -> vec2f { // Sobel at step s, in log units per pixel;
   let g = textureSampleLevel(geoP, smp, uv, 0); let n = normalize(g.xyz + vec3f(0, 0, 1e-5));
   if (a < 0.003 || g.w < 0.05) { /* no shape measured here: leave it to the room, or every later step divides by zero */ textureStore(outP, id.xy, vec4f(0)); textureStore(outN, id.xy, vec4f(n, 0.5)); textureStore(outS, id.xy, vec4f(0)); return; }
   let b = textureLoad(base, p, 0); let parts = textureSampleLevel(parts0, smp, uv, 0); let hair = parts.y; let skin = skinAt(uv);
-  var alb = b.rgb / white;
+  var alb = b.rgb / white; var shine = 1.0;
   let mean = textureLoad(fit, vec2i(9, 0), 0);
   if (mean.a > 0.5) {
     alb /= mix(oldLight(fit, n), vec3f(1), 0.5 * hair + 0.8 * parts.z);
     if (parts.z > 0.02) { alb *= mix(1.0, eyeLift(uv, viewPos(F, uv, g.w)), parts.z); }
     // Spectacle frames: black plastic reads grey through the lens's haze. Dark goes to black, a silver arm stays.
     let fr = textureSampleLevel(parts1, smp, uv, 0).y; alb *= mix(1.0, smoothstep(0.0, 0.3, lum(alb)), fr);
-    let own = clamp(skin + parts.w, 0.0, 1.0); if (own > 0.01 && textureLoad(fit, vec2i(12, 0), 0).a > 0.5) { alb = mix(alb, cleanSkin(uv, viewPos(F, uv, g.w), parts.w, white), own); }
+    let own = clamp(skin + parts.w, 0.0, 1.0); if (own > 0.01 && textureLoad(fit, vec2i(12, 0), 0).a > 0.5) { alb = mix(alb, cleanSkin(uv, viewPos(F, uv, g.w), parts.w, white), own);
+      // A smooth mirror patch is what makes skin look like wax. Pores and creases, dark in the picture, hold less shine, the ridges between them more; stubble covers it.
+      var around = 0.0; for (var i = 0; i < 8; i++) { let t = 0.7854 * f32(i); let r = select(2.0, 4.5, i % 2 == 1); around += L(p + vec2i(round(r * vec2f(cos(t), sin(t))))) / 8.0; }
+      let tone = textureLoad(fit, vec2i(11, 0), 0).rgb * clamp(exp(textureLoad(fit, vec2i(12, 0), 0).x) / (1.25 * white), 0.05, 0.38);
+      let stubble = smoothstep(0.98, 0.6, lum(alb) / max(lum(tone), 1e-3)) * (1.0 - parts.w);
+      shine = mix(1.0, exp(clamp(4.0 * (b.a - around) / (1.0 + pow(0.0025 * exp(-b.a) / 0.03, 2.0)) /* in the dark it is compression blocks, not pores */, -0.9, 0.4)) * (1.0 - 0.7 * stubble), own); }
   }
   textureStore(outP, id.xy, vec4f(cap(alb), a));
 
@@ -231,7 +252,7 @@ fn grad(p: vec2i, s: i32) -> vec2f { // Sobel at step s, in log units per pixel;
   var h = vec2f(0); var s = 1;
   for (var o = 0; o < 3; o++) { let q = grad(p, s); let t = 1.6 * grain * 0.43 / f32(s * s); let e2 = dot(q, q); let paint = sqrt(e2) * f32(s) / 0.10; h += q * e2 / (e2 + t * t + 1e-9) / (1.0 + paint * paint) * array<f32, 3>(0.5, 0.3, 0.2)[o]; s *= 2; }
   let slope = clamp(h * F.detail * 4.0 / mm, vec2f(-0.7), vec2f(0.7)) * (1.0 - parts.z) * smoothstep(0.5, 0.95, a);
-  textureStore(outN, id.xy, vec4f(normalize(n + vec3f(-slope.x, slope.y, 0)), 0.5));
+  textureStore(outN, id.xy, vec4f(normalize(n + vec3f(-slope.x, slope.y, 0)), 0.5 * shine)); // a = half the share of shine this spot gives
 
   // Hair direction: the axis along which brightness changes least, over 5x5 slopes.
   var st = vec4f(0);
