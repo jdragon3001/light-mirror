@@ -170,6 +170,7 @@ const prep = { F, smp, color: I.clean ?? I.color, bgColor: I.roomColor, alpha: I
     g.run(enc, 'compose', 'main', { F, smp, geoP, geoR, visP, visR, albP: t.albP, albR: t.albR, irrP: t.irrP, irrR: t.dirR, bncP: t.bncP, bncR: t.bncR,
       detN: t.detN, parts0: I.parts0, parts1: I.parts1, thick: t.thick, thru: t.thru, strand: t.strand, rim: t.rim, specs: t.specs, fit: t.fit, outL: t.lamp }, t.lamp);
 
+    g.run(enc, 'matte', 'soften', { F, smp, lampIn: t.lamp, rim: t.rim, geoP, outP: t.out16 }, t.out16); enc.copyTextureToTexture({ texture: t.out16 }, { texture: t.lamp }, [this.w, this.h]);
     g.run(enc, 'copy', 'main', { smp, src: I.roomColor, dst: t.roomSoft }, t.roomSoft);
     g.draw(enc, 'props', { F, smp, geoP, geoR, alpha: I.alpha, room: I.roomColor, roomSoft: t.roomSoft, inst: this.bInst }, t.props, t.props,
       [{ ...this.meshes[0], first: 0, n: balls.length }, { ...this.meshes[1], first: balls.length, n: shards.length }, { ...this.meshes[2], first: balls.length + shards.length, n: rods.length }]);

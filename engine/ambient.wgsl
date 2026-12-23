@@ -35,6 +35,6 @@ fn open(P: vec3f, n: vec3f) -> f32 {
   // Dimming the room also evens out its light on the person, or the old lamp stays on the wrong cheek.
   let a = textureSampleLevel(alpha, smp, uv, 0).x; let n = normalize(textureSampleLevel(geoP, smp, uv, 0).xyz + vec3f(0, 0, 1e-5));
   let even = mix(vec3f(1), clamp(1.0 / oldLight(fit, n), vec3f(0.4), vec3f(1.5)), 0.85 * clamp(1.0 - F.roomDim, 0.0, 1.0) * a);
-  if (a < 0.02) { m *= speck(color, smp, F, uv); }
-  textureStore(outM, id.xy, vec4f(even * (m * (1.0 - textureSampleLevel(cover, smp, uv, 0).a) * F.roomDim), 1));
+  var wall = vec3f(1); if (a < 0.02) { wall = speck(color, smp, F, uv); }
+  textureStore(outM, id.xy, vec4f(even * wall * (m * (1.0 - textureSampleLevel(cover, smp, uv, 0).a) * F.roomDim), 1));
 }

@@ -49,6 +49,11 @@ fn hueOf(c: vec3f) -> vec3f { return (c + 0.0008) / (lum(c) + 0.0008); }
     let d = RING[i]; let p = A(uv + d * 2.0 * u); let q = A(uv + d * 5.0 * u); let r = A(uv + d * 10.0 * u);
     lo = min(lo, p); near = max(near, p); far = max(far, max(p, max(q * 0.95, r * 0.8))); hi = max(hi, max(q, r)); out -= d * (p + q + r); lo = min(lo, q); deep = min(deep, r); body = max(body, min(A(uv + d * 9.0 * u), A(uv + d * 16.0 * u)));
   }
+  // Between curls the room shows, far inside what the matte calls hair. Dark hair before a much brighter wall gives it away.
+  let hair0 = max(textureSampleLevel(parts0, smp, uv, 0).y, textureSampleLevel(parts0, smp, uv - normalize(out + vec2f(1e-5, 0)) * 8.0 * u, 0).y); var hole = 1.0;
+  if (hair0 > 0.3 && a0 > 0.05) { var wide = deep; for (var i = 0; i < 8; i++) { wide = min(wide, A(uv + RING[i] * 24.0 * u)); }
+    if (wide < 0.5) { let S = textureSampleLevel(solid, smp, uv, 0).rgb; let R = textureSampleLevel(empty, smp, uv, 0).rgb; let D = S - R; let t = dot(C - R, D) / max(dot(D, D), 1e-7);
+      hole = mix(1.0, clamp((t - 0.08) / 0.75, 0.0, 1.0), smoothstep(1.8, 3.0, lum(R) / (lum(S) + 0.004)) * smoothstep(0.3, 0.7, hair0)); } }
   var a = a0; var c = C; var e = vec4f(0, 0, select(-1.0, 1.0, a0 > 0.5), 0);
   if (hi > 0.01 && (a0 < 0.995 || min(lo, deep) < 0.99)) {
     let S = textureSampleLevel(solid, smp, uv, 0).rgb; let R = textureSampleLevel(empty, smp, uv, 0).rgb; out = normalize(out + vec2f(1e-5, 0));
@@ -58,8 +63,9 @@ fn hueOf(c: vec3f) -> vec3f { return (c + 0.0008) / (lum(c) + 0.0008); }
     let D = S - R; let t = dot(Cs - R, D) / max(dot(D, D), 1e-7); let differ = length(D) / (max(lum(S), lum(R)) + 0.01);
     let sure = smoothstep(0.35, 0.8, differ);
     let top = max(near, mix(near, far, hairy)); let low = mix(min(lo, a0), min(deep, lo), hairy); // a wisp may show outside; a gap may open near the edge only
-    let guess = clamp(smoothstep(0.02, 0.98, t), low * 0.98, top);
+    let guess = clamp(clamp((t - 0.03) / 0.94, 0.0, 1.0), low * 0.98, top);
     a = mix(a0, guess, sure * mix(0.3, 0.8, hairy)) * smoothstep(0.35, 0.85, body);  // a crumb that is not joined to the body is camera noise
+    a = min(a, hole);
     // The outline: walk out (or in) to where the matte crosses one half.
     let sgn = select(-1.0, 1.0, a0 > 0.5); var last = a0; var at = 12.0;
     for (var k = 1; k <= 8; k++) { let s = 1.5 * f32(k); let v = A(uv + out * sgn * s * u); if ((v - 0.5) * sgn < 0.0) { at = s - 1.5 * (0.5 - v) / (last - v); break; } last = v; }
@@ -69,6 +75,7 @@ fn hueOf(c: vec3f) -> vec3f { return (c + 0.0008) / (lum(c) + 0.0008); }
     let y = mix(ys, clamp(Y, ys * 0.35, ys * 1.4 + 0.004), smoothstep(0.2, 0.95, a));
     c = mix(hueOf(S) * y, C, smoothstep(0.93, 0.995, lo));
   }
+  a = min(a, hole);
   // Codec colour noise in dark hair and cloth: steps under about 8 of 255 are not real.
   let p0 = textureSampleLevel(parts0, smp, uv, 0); let p1 = textureSampleLevel(parts1, smp, uv, 0); let k = clamp(p0.y + p1.x, 0.0, 1.0);
   if (k > 0.01 && a > 0.01) {
@@ -87,9 +94,20 @@ fn hueOf(c: vec3f) -> vec3f { return (c + 0.0008) / (lum(c) + 0.0008); }
   let reach = 12.0 * F.full.y / 720.0 * g.w / F.focal; let x = max(e.z, 2e-4);
   let k = clamp(e.w, 0.0, 1.0) * (1.0 - smoothstep(0.4, 0.95, x / reach)) * (1.0 - textureSampleLevel(parts1, smp, uv, 0).y);
   if (k > 0.001) { // a round section of half chord c, x inside its edge, has radius (c^2 / x + x) / 2
-    let c = 0.5 * textureSampleLevel(thick, smp, uv, 0).x; let R = clamp(0.5 * (c * c / x + x), 0.004, 0.08); let z = sqrt(max(x * (2.0 * R - x), 1e-8)) / R;
+    let c = 0.5 * textureSampleLevel(thick, smp, uv, 0).x; let R = min(clamp(0.5 * (c * c / x + x), 0.004, 0.08), 0.7 * reach); /* a broad flat thing, a palm, is round only at its very edge; a wider turn drew a bright line inside it */ let z = sqrt(max(x * (2.0 * R - x), 1e-8)) / R;
     let V = normalize(-viewPos(F, uv, 1.0)); let nv = dot(n, V);
     if (z < nv) { let o = vec3f(e.x, -e.y, 0); let T = normalize(o - V * dot(o, V) + vec3f(1e-6)); n = normalize(mix(n, T * sqrt(max(1.0 - z * z, 0.0)) + V * z, k)); }
   }
   textureStore(outP, id.xy, vec4f(n, g.w));
+}
+
+/// The lamp's picture, no sharper at the outline than a webcam draws an outline: about one pixel of blur in a 720 line picture.
+@group(0) @binding(16) var lampIn: texture_2d<f32>;
+@compute @workgroup_size(8, 8) fn soften(@builtin(global_invocation_id) id: vec3u) {
+  let sz = textureDimensions(outP); if (any(id.xy >= sz)) { return; } let c = textureLoad(lampIn, id.xy, 0); let e = textureLoad(rim, id.xy, 0);
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(sz); let px = abs(e.z) * F.focal / max(textureSampleLevel(geoP, smp, uv, 0).w, 0.05) * 720.0 / F.full.y; let k = e.w * (1.0 - smoothstep(2.0, 5.0, px));
+  if (k < 0.01) { textureStore(outP, id.xy, c); return; }
+  var s = c * 0.25; let r = 1.1 * F.full.y / 720.0 / F.full;
+  for (var i = 0; i < 8; i++) { s += textureSampleLevel(lampIn, smp, uv + RING[i] * r * select(1.0, 1.3, i % 2 == 1), 0) * select(0.125, 0.0625, i % 2 == 1); }
+  textureStore(outP, id.xy, mix(c, s, k));
 }
