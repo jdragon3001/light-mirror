@@ -173,6 +173,7 @@ const prep = { F, smp, color: I.clean ?? I.color, bgColor: I.roomColor, alpha: I
     g.run(enc, 'copy', 'main', { smp, src: I.roomColor, dst: t.roomSoft }, t.roomSoft);
     g.draw(enc, 'props', { F, smp, geoP, geoR, alpha: I.alpha, room: I.roomColor, roomSoft: t.roomSoft, inst: this.bInst }, t.props, t.props,
       [{ ...this.meshes[0], first: 0, n: balls.length }, { ...this.meshes[1], first: balls.length, n: shards.length }, { ...this.meshes[2], first: balls.length + shards.length, n: rods.length }]);
+    if (all.length) { g.run(enc, 'over', 'soft', { top: t.props, dst: t.out16 }, t.out16); enc.copyTextureToTexture({ texture: t.out16 }, { texture: t.props }, [this.w, this.h]); }
     g.run(enc, 'ambient', 'main', { F, smp, color: seen, geoP, geoR, alpha: I.alpha, props: this.uProps, cover: t.props, fit: t.fit, outM: t.mul }, t.mul);
     if (all.length) { g.run(enc, 'over', 'main', { under: t.lamp, top: t.props, dst: t.out16 }, t.out16); enc.copyTextureToTexture({ texture: t.out16 }, { texture: t.lamp }, [this.w, this.h]); }
 

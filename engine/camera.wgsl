@@ -40,7 +40,11 @@ fn lensGlow(uv: vec2f) -> vec3f {
   let L0 = textureLoad(color, id.xy, 0).rgb; var m = textureLoad(mul, id.xy, 0).rgb;
   // Unchanged light keeps the picture as it was; the dimmer it gets, the more of what clipping hid comes back.
   let dimmer = 1.0 - max(m.r * k.r, max(m.g * k.g, m.b * k.b)); m *= mix(vec3f(1), textureLoad(gain, id.xy, 0).rgb, smoothstep(0.0, 0.35, dimmer));
-  var add = min(textureLoad(lamp, id.xy, 0).rgb, vec3f(400.0)) * (1.0 - C.wb.z) + lensGlow(uv) * C.wb.z;
+  // A webcam's lens and scaling draw no edge sharper than about two pixels; a lamp cut out sharper than the room looks pasted in. Lit skin and walls carry the picture's own softness already.
+  var seen = textureLoad(lamp, id.xy, 0).rgb; var soft = 0.25 * min(seen, vec3f(400.0)); var top = lum(seen); let step1 = 1.25 * F.full.y / 720.0 / F.full;
+  for (var i = 0; i < 8; i++) { let t = 0.7854 * f32(i); let o = min(textureSampleLevel(lamp, smp, uv + step1 * vec2f(cos(t), sin(t)) * select(1.0, 1.4, i % 2 == 1), 0).rgb, vec3f(400.0)); soft += o * select(0.125, 0.0625, i % 2 == 1); top = max(top, lum(o)); }
+  seen = mix(seen, soft, smoothstep(2.0, 12.0, top));
+  var add = min(seen, vec3f(400.0)) * (1.0 - C.wb.z) + lensGlow(uv) * C.wb.z;
   add += C.curve.w * max(lum(add) - C.curve.z, 0.0); // far past clipping every colour turns white
   let e0 = encode(C, L0); let e1 = encode(C, k * (L0 * m + add));
   // How much the change of light and curve stretches the noise that is already there.
