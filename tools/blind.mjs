@@ -7,7 +7,7 @@ const [mode, name, a, b, n = '20'] = process.argv.slice(2), dir = `out/blind/${n
 if (mode === 'make') {
   fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true }); fs.mkdirSync(path.dirname(key), { recursive: true }); const take = d => fs.readdirSync(d).filter(f => pic(f) || vid(f)).map(f => path.join(d, f)).sort(() => crypto.randomInt(3) - 1).slice(0, +n);
   const R = take(a), O = take(b); if (R.length !== O.length) console.log(`note: ${R.length} real and ${O.length} ours; chance is not one half`); const all = [...R.map(f => [f, 'real']), ...O.map(f => [f, 'computer'])]; for (let i = all.length - 1; i > 0; i--) { const j = crypto.randomInt(i + 1); [all[i], all[j]] = [all[j], all[i]]; }
-  const K = {}; all.forEach(([f, k], i) => { const id = String(i + 1).padStart(2, '0'); K[id] = { kind: k, file: f }; const size = 'scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720';
+  const K = {}; all.forEach(([f, k], i) => { const id = String(i + 1).padStart(2, '0'); K[id] = { kind: k, file: f }; const size = process.argv.includes('--crops') ? 'scale=512:512' : 'scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720';
     if (vid(f)) execFileSync('nice', ['ffmpeg', '-y', '-v', 'error', '-threads', '2', '-t', '5', '-i', f, '-an', '-map_metadata', '-1', '-vf', size + ',fps=30', '-c:v', 'libx264', '-crf', '18', '-pix_fmt', 'yuv420p', `${dir}/${id}.mp4`]); else execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', f, '-map_metadata', '-1', '-vf', size, '-q:v', '3', `${dir}/${id}.jpg`]); });
   fs.writeFileSync(key, JSON.stringify(K, null, 1)); console.log(`${all.length} in ${dir}; key in ${key}. Do not show the key or this command's inputs to the judge.`);
 } else {
