@@ -52,6 +52,9 @@ export function extend(v: Float32Array, raw: Float32Array, known: Float32Array, 
 }
 /** A surface that would stand in front of the person's outline moves back as a whole. z: metres, need: least metres (0 = no wish). */
 export function pushBack(z: Float32Array, need: Float32Array, w: number, h: number) {
+  // The depth net squeezes what is nearest the lens to nothing: a wall beside the person came out at 13 cm, and where a hand hid it the push below left a hand-shaped step that cast a shadow.
+  // So nothing of the room comes nearer than the person, and it nears that limit gently.
+  const wish = need.filter(v => v > 0).sort(), mid = wish[wish.length >> 1]; if (mid) for (let i = 0; i < w * h; i++) z[i] = (z[i] ** 8 + mid ** 8) ** 0.125;
   const p = new Float32Array(w * h), pin = new Uint8Array(w * h), L = z.map(Math.log); let any = false; for (let i = 0; i < w * h; i++) if (need[i] > 0) { pin[i] = 1; p[i] = Math.max(0, Math.log(need[i] / z[i])); any ||= p[i] > 0; } if (!any) return;
   const near = (i: number, j: number) => Math.exp(-(((L[i] - L[j]) / 0.03) ** 2));
   for (let k = 0; k < 8; k++) for (let n = 0; n < w * h; n++) { const i = k & 1 ? w * h - 1 - n : n; if (pin[i]) continue; const x = i % w; let a = 0, b = 0.004; if (x) { const q = near(i, i - 1); a += q * p[i - 1]; b += q; } if (x < w - 1) { const q = near(i, i + 1); a += q * p[i + 1]; b += q; } if (i >= w) { const q = near(i, i - w); a += q * p[i - w]; b += q; } if (i < w * h - w) { const q = near(i, i + w); a += q * p[i + w]; b += q; } p[i] = a / b; }
