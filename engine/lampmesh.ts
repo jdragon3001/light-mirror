@@ -1,4 +1,4 @@
-// Shapes of the lamps' bodies, turned on a lathe. x and z across, y up.
+// Shapes of the lamps' bodies and the water balloon, turned on a lathe. x and z across, y up.
 export type Mesh = { v: number[]; i: number[] };
 /** Points [distance from the axis, height] from one end to the other; `dent` moves a point outwards by angle. Outward = to the right of the way from top to bottom. */
 function lathe(line: [number, number][], n = 40, dent?: (a: number, r: number, y: number) => number): Mesh {
@@ -21,6 +21,8 @@ const wax = () => { const run = (a: number, y: number, at: number, len: number, 
 /** A turned candlestick, metres, y = 0 where the wax comes out of the cup. It stands on the desk or the floor, out of the picture. */
 const stick = () => lathe(hard([[0.0118, -0.004], [0.0124, 0.0006], [0.0145, 0.0004], [0.0142, -0.012], [0.0128, -0.0195], [0.02, -0.0215], [0.0325, -0.0178], [0.0345, -0.0183], [0.034, -0.0205], [0.021, -0.0245], [0.009, -0.0275], [0.0065, -0.034], [0.0105, -0.04], [0.0118, -0.045], [0.0105, -0.05], [0.0058, -0.056], [0.0052, -0.075], [0.0068, -0.15], [0.0095, -0.158], [0.0095, -0.164], [0.0062, -0.17], [0.0075, -0.6], [0.0085, -1.3], [0.06, -1.33], [0.075, -1.35]]));
 const sheet = (): Mesh => ({ v: [-1, -1, 0, 0, 0, 1, 1, -1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, -1, 1, 0, 0, 0, 1], i: [0, 1, 2, 0, 2, 3] });
+/** A water balloon, 1 = its radius: a little longer towards the knot, with the lip of the mouth above it. */
+const balloon = () => { const p: [number, number][] = [[0, 1.27], [0.07, 1.3], [0.13, 1.36], [0.14, 1.35], [0.09, 1.27], [0.055, 1.2], [0.055, 1.18], [0.09, 1.16], [0.095, 1.13], [0.08, 1.1], [0.055, 1.085]]; for (let i = 3; i <= 40; i++) { const a = (i / 40) * Math.PI, y = Math.cos(a); p.push([Math.max(i === 40 ? 0 : 0.055, Math.sin(a)), y > 0 ? 1.075 * y : y]); } return lathe(p); };
 /** In drawing order: solid things first, then what one sees through. */
-export const LAMP_MESHES = { holder, wax, stick, pear, sheet };
+export const LAMP_MESHES = { balloon, holder, wax, stick, pear, sheet };
 export type LampShape = keyof typeof LAMP_MESHES;

@@ -36,20 +36,19 @@ fn nearness(C: vec3f) -> f32 {
   let uv = projUV(F, C); let near = -F.faceO.z; let far = textureSampleLevel(geoR, smp, uv, 0).w; let white = textureLoad(fit, vec2i(10, 0), 0); if (F.faceO.w <= 0.0 || white.a < 0.5 || far < near + 0.15) { return 1.0; }
   let wall = lum(textureSampleLevel(roomSoft, smp, uv, 0).rgb); return mix(1.0, clamp(wall / 0.45 / max(white.x, 1e-3), 0.1, 1.5), smoothstep(near + 0.05, far, -C.z));
 }
-/// What a white thing facing n would read from the light that was already in the room: the level and direction measured on the person, tinted by the walls it faces.
+/// What a white thing facing n would read from the light that was already in the room: the level, the direction and the share of hard light are measured on the face (prep.wgsl), so its dark side is as dark as the face's. Tinted by the walls it faces.
 fn roomLight(P: vec3f, n: vec3f, near: f32) -> vec3f {
   let white = textureLoad(fit, vec2i(10, 0), 0); if (white.a < 0.5) { return env(P, n, 1.0); }
   var e = vec3f(0); for (var i = 0; i < 9; i++) { e += textureSampleLevel(roomSoft, smp, vec2f(0.5 + 0.2 * n.x, 0.5 - 0.2 * n.y) + 0.25 * vec2f(f32(i % 3 - 1), f32(i / 3 - 1)), 0).rgb; } // a wide look, or one red door paints an edge on the ball
-  let even = 0.85 * clamp(1.0 - F.roomDim, 0.0, 1.0); // a dimmed room lights evenly, as on the person (ambient.wgsl)
-  return white.x * near * F.roomDim * mix(oldLight(fit, n), vec3f(1), even) * mix(vec3f(1), e / max(lum(e), 1e-4), 0.35);
+  let l = textureLoad(fit, vec2i(14, 0), 0); let part = textureLoad(fit, vec2i(15, 0), 0); let s = dot(n, normalize(l.xyz + 1e-6));
+  let shape = select(1.0, part.x + part.y * 0.5 * (s + sqrt(s * s + 0.006)), l.a > 0.5);
+  let even = mix(vec3f(1), clamp(1.0 / oldLight(fit, n), vec3f(0.4), vec3f(1.5)), 0.85 * clamp(1.0 - F.roomDim, 0.0, 1.0)); // a dimmed room is evened out on the person too, by just this (ambient.wgsl)
+  return white.x * near * F.roomDim * shape * even * mix(vec3f(1), e / max(lum(e), 1e-4), 0.35);
 }
-/// The room's own lamp or window as a ball mirrors it. Nobody measured it, but the person's face says where the light comes from and how one-sided it is:
-/// that share of the light is put in a soft patch of the sky, so that the patch lights a white sheet as much as the real one did.
+/// The room's own lamp or window as a ball mirrors it: the hard share of the light, put in a soft patch of the sky that lights a white sheet as much as the real one does.
 fn roomGlint(d: vec3f, rough: f32, near: f32) -> vec3f {
-  let white = textureLoad(fit, vec2i(10, 0), 0); let m = lum(textureLoad(fit, vec2i(0, 0), 0).rgb); if (white.a < 0.5 || m < 1e-4) { return vec3f(0); }
-  let l = vec3f(lum(textureLoad(fit, vec2i(1, 0), 0).rgb), lum(textureLoad(fit, vec2i(2, 0), 0).rgb), lum(textureLoad(fit, vec2i(3, 0), 0).rgb)) + vec3f(0, 0, 0.15 * m); let n = length(l);
-  let share = clamp(0.5 * n / m, 0.0, 0.8) * (1.0 - 0.85 * clamp(1.0 - F.roomDim, 0.0, 1.0)); let w = 0.22 + 0.8 * rough; // a dimmed room lights evenly
-  return vec3f(white.x * near * F.roomDim * share / (w * w) * exp(-2.0 * (1.0 - dot(d, l / n)) / (w * w)));
+  let l = textureLoad(fit, vec2i(14, 0), 0); let white = textureLoad(fit, vec2i(10, 0), 0).x; if (l.a < 0.5) { return vec3f(0); }
+  let w = 0.22 + 0.8 * rough; return vec3f(white * near * F.roomDim * textureLoad(fit, vec2i(15, 0), 0).y / (w * w) * exp(-2.0 * (1.0 - dot(d, normalize(l.xyz + 1e-6))) / (w * w)));
 }
 fn lampsMirror(P: vec3f, n: vec3f, v: vec3f, f0: f32, rough: f32) -> vec3f {
   var s = vec3f(0); for (var i = 0u; i < min(u32(F.nLights), 4u); i++) { let L = F.lights[i]; if (L.on < 0.5) { continue; }
@@ -89,6 +88,12 @@ fn flame(I: Inst, o: vec2f) -> vec4f {
   let fr = fresnel(0.04, dot(n, V_)); let R = reflect(-V_, n); var c = vec3f(0); var o = 1.0;
   let near = nearness(vec3f(I.m0.w, I.m1.w, I.m2.w));
   let amb = select(roomLight(P, n, near), 0.8 * env(P, normalize(n + V_), 1.0), I.mat.z > 0.0); // lamp bodies (extra > 0) stand in front of the room's own light
+  if (kind > 7.5) { // a balloon full of water: thin rubber, cloudy where one looks straight through it, deeper in colour at the outline and where it is not stretched, at the knot
+    let deep = max(pow(1.0 - clamp(nv, 0.0, 1.0), 2.0) * 0.55, smoothstep(1.02, 1.1, v.o.y)); let pale = mix(I.color.rgb, vec3f(0.8), 0.15); let alb = mix(pale, pow(I.color.rgb, vec3f(1.7)) * 0.75, deep);
+    let front = roomLight(P, n, near) + lampsDiffuse(P, n); let back = roomLight(P, -n, near) + lampsDiffuse(P, -n); // the water spreads what enters on the far side
+    c = alb * (0.62 * front + 0.3 * mix(vec3f(1), I.color.rgb, 0.5) * back) + 0.1 * pale * env(P, -V_, 0.8) + (env(P, R, rough) + roomGlint(R, rough, near)) * fr + lampsMirror(P, n, V_, 0.04, rough);
+    return vec4f(c, 1.0) * clear;
+  }
   if (kind > 3.5) {
     if (kind < 4.5) { c = frosted(I, P, V_, n, v.o) + env(P, R, 0.15) * fr; o = select(0.94, 1.0, I.mat.w >= 1.0); } // frosted
     else if (kind < 5.5) { // clear: seen at its outline, where one looks through much glass, and by what it mirrors. color = how brightly its dust and tint shine

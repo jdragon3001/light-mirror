@@ -205,7 +205,7 @@ export async function createWorld(): Promise<LiveWorld> {
     },
     props() {
       const out: (Prop & { id?: number })[] = [];
-      for (const b of balls.values()) { const m = b.m, R = rows(b.body.rotation()), B = Math.abs(b.amp) > 0.002 ? stretch(b.axis, b.amp, R) : R; out.push({ id: b.id, pos: mad(at(b), b.body.isSleeping() ? [0, 0, 0] : toA(b.body.linvel()), acc), radius: m.radius, basis: B.map(x => x * m.radius), color: m.color, kind: m.kind, rough: m.rough, blocks: m.blocks, variant: b.id }); }
+      for (const b of balls.values()) { const m = b.m, R = rows(b.body.rotation()), B = Math.abs(b.amp) > 0.002 ? stretch(b.axis, b.amp, R) : R; out.push({ id: b.id, shape: b.kind === 'water' ? 'balloon' : 'ball', pos: mad(at(b), b.body.isSleeping() ? [0, 0, 0] : toA(b.body.linvel()), acc), radius: m.radius, basis: B.map(x => x * m.radius), color: m.color, kind: m.kind, rough: m.rough, blocks: m.blocks, variant: b.id }); }
       for (const d of drops) { const r = d.r * clamp(2.6 - d.age, 0, 1); out.push({ pos: d.p, radius: r, basis: (d.flat ? stretch(d.flat, -0.82, ID3) : stretch(norm(d.v), Math.min(0.5, len(d.v) * 0.12), ID3)).map(x => x * r), color: MATERIALS.water.color, kind: 2, rough: 0.05, blocks: 0 }); }
       for (const s of shards) { const k = clamp((14 - s.age) / 2, 0, 1); out.push({ shape: 'shard', pos: toA(s.body.translation()), radius: s.size[0], basis: rows(s.body.rotation()).map((x, i) => x * k * [s.size[0], s.size[1], s.size[0]][i % 3]), color: MATERIALS.glass.color, kind: 2, rough: 0.02, blocks: 0, variant: s.seed }); }
       return out;

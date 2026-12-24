@@ -91,8 +91,8 @@ export class LightEngine {
     this.device.queue.writeBuffer(this.uF, 0, u);
 
     // Virtual balls: spheres first, then shards, so each mesh draws one run of instances.
-    const balls = props.filter(p => !p.shape || p.shape === 'ball').slice(0, 200), shards = props.filter(p => p.shape === 'shard').slice(0, 224 - balls.length), rods = props.filter(p => p.shape === 'rod').slice(0, 16);
-    const bodies = Object.keys(LAMP_MESHES).map(k => props.filter(p => p.shape === k).slice(0, 3)), all = [...balls, ...shards, ...rods, ...bodies.flat()];
+    const balls = props.filter(p => !p.shape || p.shape === 'ball').slice(0, 200), shards = props.filter(p => p.shape === 'shard').slice(0, 200 - balls.length), rods = props.filter(p => p.shape === 'rod').slice(0, 16);
+    const bodies = Object.keys(LAMP_MESHES).map(k => props.filter(p => p.shape === k).slice(0, k === 'balloon' ? 24 : 3)), all = [...balls, ...shards, ...rods, ...bodies.flat()];
     const pu = new Float32Array(this.uProps.size / 4), iu = new Float32Array(all.length * 20); const solid = all.filter(p => p.blocks > 0).sort((a, b) => b.radius - a.radius).slice(0, 32);
     pu[0] = solid.length; solid.forEach((p, i) => { pu.set([...p.pos, p.radius], 4 + i * 4); pu.set([...p.color, p.blocks], 132 + i * 4); });
     all.forEach((p, i) => { const b = p.basis ?? [p.radius, 0, 0, 0, p.radius, 0, 0, 0, p.radius]; // 3x3 row-major: rotation x scale x radius

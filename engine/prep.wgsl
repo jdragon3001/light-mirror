@@ -160,7 +160,17 @@ var<workgroup> gx: array<vec3f, 9>; var<workgroup> gm: vec4f; // the fit so far;
     }
     workgroupBarrier();
   }
+  // How hard the old light is: the patches turned away from it show the light from all sides, and what the others have on top of that is the lamp or window.
+  // Shadows count in full here, unlike above: a ball beside the face has to be as dark on that side as the face.
+  let toL = vec3f(lum(gx[1]), lum(gx[2]), lum(gx[3])); let l0 = toL / max(length(toL), 1e-5); var h0 = vec4f(0); var h1 = vec2f(0);
+  for (var c0 = me; c0 < cells; c0 += TH) { let q = vec2i(i32(c0) % sz.x, i32(c0) / sz.x); let c = textureLoad(patC, q, 0); if (c.a < 0.3) { continue; }
+    let h = dot(normalize(textureLoad(patN, q, 0).xyz + vec3f(0, 0, 1e-4)), l0); let s = max(h, 0.0); let y = lum(c.rgb); let away = smoothstep(0.05, -0.25, h); h0 += c.a * vec4f(1.0, s, s * s, away); h1 += c.a * y * vec2f(away, s); }
+  gs[me][3] = h0; gA[me][0] = h1.x; gA[me][1] = h1.y; workgroupBarrier();
   if (me != 0u) { return; }
+  var hs = vec4f(0); var hy = vec2f(0); for (var k = 0u; k < TH; k++) { hs += gs[k][3]; hy += vec2f(gA[k][0], gA[k][1]); }
+  let seen = smoothstep(0.02, 0.1, hs.w / max(hs.x, 1e-3)); // little of the shadow side in view: do not guess it black
+  let even = clamp(mix(0.35 * m, hy.x / max(hs.w, 1e-3), seen), 0.02 * m, m); let lampPart = max(hy.y - even * hs.y, 0.0) / max(hs.z, 1e-3);
+  for (var k = 14; k < 16; k++) { let v = select(vec3f(even, lampPart, 0.0) / m, l0, k == 14); let was = textureLoad(fitOld, vec2i(k, 0), 0); textureStore(outP, vec2i(k, 0), vec4f(mix(v, was.rgb, select(0.0, F.noise.z, was.a > 0.5)), select(0.0, 1.0, W > 4.0))); }
   let x = gx; let mean = mean0; var tone = vec4f(0); var hot = 0.0; var by = vec2f(0); var all2 = 0.0; for (var k = 0u; k < TH; k++) { tone += gs[k][2]; hot += gs[k][1].x; by += gs[k][1].zw; all2 += gs[k][1].y; }
   let peak = log(lum(tone.rgb) / max(tone.a, 1e-4) + 1e-9) / 4.0; let hue = tone.rgb / max(lum(tone.rgb), 1e-9);
   // White level: what a white sheet would read. Set by hand, or guessed from the brightest patches and held
