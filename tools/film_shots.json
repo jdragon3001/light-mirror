@@ -1,5 +1,5 @@
 [
- {"gbuf": "e84e", "args": ["--path", "still", "--look", "orb", "--room", "1", "--bright", "-20"], "text": "A webcam. Nothing added.", "pingpong": true},
+ {"gbuf": "e84e", "args": ["--raw"], "text": "A webcam. Nothing added.", "pingpong": true},
  {"gbuf": "e84e", "args": ["--path", "orbit", "--look", "bulb", "--room", "0.3"], "text": "One lamp that is not there.", "pingpong": true},
  {"gbuf": "bald", "args": ["--frames", "210", "--path", "orbit", "--look", "bulb", "--room", "0.2"], "text": "Round the head, and behind it."},
  {"gbuf": "bald", "args": ["--frames", "120", "--path", "still", "--look", "candle", "--room", "0.12"], "text": "A candle."},
