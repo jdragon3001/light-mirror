@@ -19,6 +19,8 @@
 @group(0) @binding(13) var outP: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(14) var outR: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(15) var outX: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(16) var alpha: texture_2d<f32>;
+@group(0) @binding(17) var thick: texture_2d<f32>;
 
 fn direct(P: vec3f, n: vec3f, v: vec4f) -> vec3f {
   var e = vec3f(0);
@@ -67,6 +69,22 @@ fn gather(P: vec3f, n: vec3f) -> vec3f {
     e += textureLoad(vRad, vec2i(x, y), 0).rgb * g * a.w / r2; } }
   return e / PI;
 }
+const FILL = vec3f(1.05, 0.7, 0.73);
+/// How much of the room a point on the body sees past the body itself (neck under chin, eye sockets): x = share, yzw = which way it lies.
+/// 1 and 2/3 n in the open. The same directions everywhere, so there is no noise to flicker: 40 of 8 steps in Film, 10 of 4 in Live.
+fn openRoom(P: vec3f, n: vec3f) -> vec4f {
+  var o = vec4f(0); var all = 0.0; let S = P + n * 0.004;
+  let dirs = i32(clamp(F.steps * 0.25, 10.0, 40.0)); let steps = i32(clamp(F.steps * 0.05, 4.0, 8.0));
+  for (var i = 0; i < dirs; i++) {
+    let y = 1.0 - (2.0 * f32(i) + 1.0) / f32(dirs); let r = sqrt(1.0 - y * y); let ph = 2.39996323 * (f32(i) + 0.5); let d = vec3f(r * cos(ph), y, r * sin(ph)); let c = dot(n, d); if (c <= 0.0) { continue; }
+    var tr = 1.0; var s0 = 0.0;
+    for (var k = 0; k < steps; k++) { let q = (f32(k) + 0.7) / f32(steps); let s = 0.2 * q * q; let ds = s - s0; s0 = s; let X = S + d * s; if (X.z > -0.05) { break; }
+      let u = projUV(F, X); if (any(u < vec2f(0)) || any(u > vec2f(1))) { break; } let into = -X.z - textureSampleLevel(geoP, smp, u, 0).w; let th = textureSampleLevel(thick, smp, u, 0).x;
+      tr *= 1.0 - textureSampleLevel(alpha, smp, u, 0).x * smoothstep(0.002, 0.004 + 0.5 * ds, into) * (1.0 - smoothstep(th, th + ds, into)); }
+    o += c * tr * vec4f(1.0, d); all += c;
+  }
+  return o / max(all, 1e-3);
+}
 @compute @workgroup_size(8, 8) fn bouncePass(@builtin(global_invocation_id) id: vec3u) {
   let sz = textureDimensions(outP); if (any(id.xy >= sz)) { return; }
   let uv = (vec2f(id.xy) + 0.5) / vec2f(sz);
@@ -75,6 +93,9 @@ fn gather(P: vec3f, n: vec3f) -> vec3f {
   var fill = vec3f(0); for (var i = 0u; i < min(u32(F.nLights), 4u); i++) { fill += F.lights[i].rgb * step(0.5, F.lights[i].on); }
   fill *= F.roomFill * vec3f(1.12, 0.98, 0.85); // measured in two rendered rooms (tools/truth_ratio.py)
   let np = normalize(gp.xyz); let nr = normalize(gr.xyz);
-  textureStore(outP, id.xy, vec4f(gather(viewPos(F, uv, gp.w), np) * F.bounce + 1.7 * fill * (0.56 + 0.44 * np.y), 1));
+  // On the person: light from all sides, more from above, a little more from the lamp's side. Fitted to exact indirect light on two rendered people, lamps behind the head (R2 0.86; 0.4 without openRoom).
+  let P = viewPos(F, uv, gp.w); var e = vec3f(0);
+  if (textureSampleLevel(alpha, smp, uv, 0).x > 0.004) { let o = openRoom(P, np); for (var i = 0u; i < min(u32(F.nLights), 4u); i++) { let l = F.lights[i]; e += l.rgb * step(0.5, l.on) * max(FILL.x * o.x + FILL.y * o.z + FILL.z * dot(o.yzw, normalize(l.pos - P)), 0.0); } }
+  textureStore(outP, id.xy, vec4f(gather(P, np) * F.bounce + 1.7 * F.roomFill * vec3f(1.12, 0.98, 0.85) * e, 1));
   textureStore(outR, id.xy, vec4f(gather(viewPos(F, uv, gr.w), nr) * F.bounce + fill * (0.56 + 0.44 * nr.y), 1));
 }

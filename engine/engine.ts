@@ -166,7 +166,7 @@ const prep = { F, smp, color: I.clean ?? I.color, bgColor: I.roomColor, alpha: I
     // Light on surfaces, then one bounce.
     g.run(enc, 'light', 'directPass', { F, smp, geoP, geoR, visP, visR, outP: t.dirP, outR: t.dirR }, t.dirP);
     g.run(enc, 'light', 'patches', { F, smp, geoP, geoR, albP: t.albP, albR: t.albR, inP: t.dirP, inR: t.dirR, outP: t.vPos, outR: t.vRad, outX: t.vNor }, t.vPos);
-    g.run(enc, 'light', 'bouncePass', { F, smp, geoP, geoR, vPos: t.vPos, vRad: t.vRad, vNor: t.vNor, outP: t.bncP, outR: t.bncR }, t.bncP);
+    g.run(enc, 'light', 'bouncePass', { F, smp, geoP, geoR, alpha: I.alpha, thick: t.thick, vPos: t.vPos, vRad: t.vRad, vNor: t.vNor, outP: t.bncP, outR: t.bncR }, t.bncP);
 
     // Light spreading inside skin.
     g.run(enc, 'sss', 'main', { F, smp, src: t.dirP, geo: geoP, parts0: I.parts0, parts1: I.parts1, dst: t.irrP, S: this.uSss, glow: t.glow }, t.irrP);

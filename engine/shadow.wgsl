@@ -58,11 +58,12 @@ fn march(P: vec3f, L: vec3f, jitter: f32, person: bool, steps: f32, slope: f32) 
     if (person && travelled < 0.04) { al *= mix(textureSampleLevel(trust, smp, uv, 0).x, 1.0, smoothstep(0.02, 0.04, travelled)); }
     if (al > 0.02) {
       let dp = textureSampleLevel(geoP, smp, uv, 0).w; let th = textureSampleLevel(thick, smp, uv, 0).x;
-      let bias = select(0.004, 0.0015 + slope + 0.03 * min(travelled, 0.06), person);
+      // The slope only blurs the depth a few pixels round the start. Kept all along the ray it ate the nose's shadow: that is cast by a mere 5 to 20 mm.
+      let bias = select(0.004, 0.0015 + slope * (1.0 - smoothstep(0.004, 0.016, travelled)), person); let full = select(bias * 2.0 + 0.001, bias + 0.004, person);
       let into = d - dp;
       if (into > bias && into - span < th) {
         // Soft entry hides the grid; wisps of hair block only in part.
-        tr *= 1.0 - al * smoothstep(bias, bias * 2.0 + 0.001, into) * smoothstep(th + span, th * 0.7, into);
+        tr *= 1.0 - al * smoothstep(bias, full, into) * smoothstep(th + span, th * 0.7, into);
       }
     }
     // Room layer
