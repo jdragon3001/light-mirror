@@ -37,7 +37,7 @@ fn lo(e: vec3f) -> f32 { return min(e.r, min(e.g, e.b)); }
 fn lost(e: vec3f, tint: vec3f, dome: f32) -> vec3f {
   let t = smoothstep(0.82, 0.97, hi(e)); if (t <= 0.0 || lo(tint) < 0.02) { return vec3f(1); }
   let L = max(decode(C, e), vec3f(1e-3)); let n = tint / lum(tint); let b = L / n; let ok = 1.01 - smoothstep(vec3f(0.86), vec3f(0.985), e);
-  let y = max(dot(b, ok) / dot(ok, vec3f(1)), hi(b) * smoothstep(0.9, 0.975, lo(e))) * (1.0 + 1.8 * pow(dome, 1.3)); // how far past white the middle was nobody knows; held near white it came back as a flat beige patch
+  let y = max(dot(b, ok) / dot(ok, vec3f(1)), hi(b) * smoothstep(0.9, 0.975, lo(e))) * (1.0 + 1.0 * pow(dome, 1.3)); // how far past white the middle was nobody knows: held near white it comes back as a flat beige patch, raised by 1.8 a dimmed warm wall came back white (checks/c11_wall.ts)
   return mix(vec3f(1), n * y / L, t);
 }
 fn soft(uv: vec2f) -> f32 { let e = 0.7 / vec2f(textureDimensions(full)); return 0.25 * (textureSampleLevel(full, smp, uv + e, 0).r + textureSampleLevel(full, smp, uv - e, 0).r + textureSampleLevel(full, smp, uv + vec2f(e.x, -e.y), 0).r + textureSampleLevel(full, smp, uv + vec2f(-e.x, e.y), 0).r); }
