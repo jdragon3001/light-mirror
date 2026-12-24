@@ -20,7 +20,7 @@ export function decode(e: number, c: Curve = DEFAULT_CURVE) { const v = srgbDec(
 export function encode(L: number, c: Curve = DEFAULT_CURVE) { const k = c.knee, T = (c.white - k) / (1 - k), y = PIV * (Math.max(0, L) / PIV) ** c.contrast; if (y <= k) return srgbEnc(y); const t = Math.min(T, (y - k) / (1 - k)); return srgbEnc(k + ((1 - k) * t * (1 + t / (T * T))) / (1 + t)); }
 
 /** Noise of one camera. sigma[i] = strength of Y, Cb, Cr (0..1 picture values) at brightness i/16; tiles hold its grain. */
-export interface Profile { sigma: number[][]; rho: number; psd: Float32Array[][]; measured: number; /** How hard the cleaner may work, as a share of sigma. Below 1 while the noise is only guessed from one picture: there pores and noise look alike. */ clean?: number }
+export interface Profile { sigma: number[][]; rho: number; psd: Float32Array[][]; measured: number; /** Brightness at which this camera burns out, 0 = not seen yet. Just below it the grain is still full, above it there is none. */ white?: number; /** How hard the cleaner may work, as a share of sigma. Below 1 while the noise is only guessed from one picture: there pores and noise look alike. */ clean?: number }
 const N = 32, S = 64, COLS = 8, ROWS = 5, FRAMES = 12, FAR = 6, BINS = 17, T = 256;
 /** Middle of eight real webcams from VCD2 (tools/camera/truth.py), in 1/255. */
 const PRIOR = [[0.9, 0.5, 0.5], [1.3, 0.8, 0.8], [1.6, 0.9, 0.9], [1.7, 0.9, 0.9], [1.7, 0.9, 0.9], [1.6, 0.9, 0.9], [1.5, 0.8, 0.8], [1.4, 0.8, 0.8], [1.3, 0.8, 0.8], [1.2, 0.7, 0.7], [1.1, 0.7, 0.7], [1.0, 0.6, 0.6], [0.9, 0.6, 0.6], [0.8, 0.5, 0.5], [0.7, 0.4, 0.4], [0.5, 0.3, 0.3], [0.1, 0.1, 0.1]].map(r => r.map(v => v / 255));
@@ -67,7 +67,7 @@ export function firstLook({ w, h, data }: { w: number; h: number; data: Uint8Arr
 export class NoiseMeter {
   private sheets: Uint8Array[] = []; private seen = -1; private sessions = 0;
   private sum = Array.from({ length: BINS }, () => [0, 0, 0, 0, 0]); // brightness bin: weight, var Y, Cb, Cr, var of neighbouring frames (Y)
-  private psd = [0, 1].map(() => [0, 1, 2].map(() => new Float32Array(N * N))); private psdN = [0, 0];
+  private psd = [0, 1].map(() => [0, 1, 2].map(() => new Float32Array(N * N))); private psdN = [0, 0]; private white = [0, 0];
   /** One 512x320 RGBA sheet per camera frame; `set` changes when the patches move. A new profile after every full set, else null. */
   push(set: number, sheet: Uint8Array): Learned | null {
     if (set < this.seen) return null; if (set > this.seen) { this.seen = set; this.sheets = []; }
@@ -101,7 +101,10 @@ export class NoiseMeter {
     }
     // Still and flat: brightness of a cell may wander no more than the calmest quarter of cells does.
     const calm = [...cells].map(c => c.move).sort((a, b) => a - b)[cells.length >> 2], still = cells.map(c => c.move < Math.max(0.0025, calm * 2) && c.edge < 0.05);
-    const bins: number[][] = Array.from({ length: BINS }, () => []); cells.forEach((c, i) => { if (still[i]) bins[Math.round(c.v * 16)].push(i); });
+    const bins: number[][] = Array.from({ length: BINS }, () => []); const usual = cells.filter((c, i) => still[i] && c.v > 0.7 && c.v < 0.9).map(c => c.far[0]).sort((a, b) => a - b), ref = usual[usual.length >> 1] ?? 0;
+    // A burnt wall has no grain, and there is a lot of it: counted with the bright places just below white, it made their grain far too weak.
+    const burnt = cells.map((c, i) => still[i] && c.v > 0.9 && usual.length > 3 && c.far[0] < ref * 0.15), top = cells.filter((_, i) => burnt[i]).map(c => c.v).sort((a, b) => a - b); if (top.length > 3) { this.white[0] += top[top.length >> 2]; this.white[1]++; }
+    cells.forEach((c, i) => { if (still[i]) bins[burnt[i] ? 16 : Math.round(c.v * 16)].push(i); });
     const keep = new Uint8Array(cells.length);
     bins.forEach((b, i) => { if (b.length < 4) return; const med = b.map(k => cells[k].far[0]).sort((x, y) => x - y)[b.length >> 1]; const s = this.sum[i], old = Math.min(1, 60 / (s[0] + 1e-9)); for (let k = 0; k < 5; k++) s[k] *= old;
       for (const k of b) if (cells[k].far[0] < med * 2.5) { keep[k] = 1; s[0]++; for (let c = 0; c < 3; c++) s[1 + c] += cells[k].far[c]; s[4] += cells[k].near; } });
@@ -110,10 +113,10 @@ export class NoiseMeter {
   }
   profile(): Profile {
     const known = this.sum.map((s, i) => ({ i, n: s[0], r: [1, 2, 3].map(c => Math.log(Math.max(Math.sqrt(s[c] / Math.max(s[0], 1)), 1e-4) / PRIOR[i][c - 1])) })).filter(k => k.n >= 6);
-    const sigma = PRIOR.map((p, i) => { if (!known.length) return p.map(v => v * 0.35); /* nothing measured yet: guess low, or the cleaner takes pores for noise */ const a = known.filter(k => k.i <= i).pop(), b = known.find(k => k.i >= i), f = a && b && a !== b ? (i - a.i) / (b.i - a.i) : 0; return p.map((v, c) => v * Math.exp(a && b ? a.r[c] * (1 - f) + b.r[c] * f : (a ?? b)!.r[c])); });
+    const sigma = PRIOR.map((p, i) => { if (!known.length) return p.map(v => v * 0.35); /* nothing measured yet: guess low, or the cleaner takes pores for noise */ const a = known.filter(k => k.i <= i).pop(), b = known.find(k => k.i >= i), f = a && b && a !== b ? (i - a.i) / (b.i - a.i) : 0; return p.map((v, c) => v * Math.exp(a && b ? a.r[c] * (1 - f) + b.r[c] * f : (a ?? b)!.r[c])); }); if (this.white[1]) sigma[15] = sigma[14].slice(); // full grain right up to where it burns out
     let w = 0, n = 0, f = 0; for (const s of this.sum) { w += s[0]; n += s[4]; f += s[1]; } const pr = priorPsd();
     const enough = this.psdN.map(x => x >= 6); const psd = [0, 1].map(k => (enough[k] ? this.psd[k] : enough[1 - k] ? this.psd[1 - k] : pr[k]).map(p => p.slice()));
-    return { sigma, rho: f > 0 ? Math.min(0.92, Math.max(0, 1 - n / f)) : 0.2, psd, measured: Math.min(1, w / 200) };
+    return { sigma, rho: f > 0 ? Math.min(0.92, Math.max(0, 1 - n / f)) : 0.2, psd, measured: Math.min(1, w / 200), white: this.white[1] ? this.white[0] / this.white[1] : 0 };
   }
 }
 /** Small random source with a fixed seed, so films repeat exactly. */
@@ -181,7 +184,7 @@ export class Camera {
     U.set([c.contrast, c.knee, c.white, 0.03, this.s.exposure, dt, 0.35, 0.8, this.s.balance, 1.5, this.bloom, this.jump ? 1 : 0, n, this.s.grain, this.fresh ? 0 : 1, this.frame]);
     // Grain now = a fading mix of the last frames' grain, so it moves like the camera's own.
     let e = 0; for (let i = 0; i < n; i++) e += rho ** (2 * i); for (let i = 0; i < n; i++) { const q = rng((this.frame - i) * 7919 + 13); U.set([Math.floor(q() * T), Math.floor(q() * T), rho ** i / Math.sqrt(e), P.clean ?? 1], 16 + i * 4); }
-    P.sigma.forEach((s, i) => U.set([...s, Math.min(1, Math.max(0, (0.5 - i / 16) / 0.3))], 48 + i * 4)); U.set(this.corners, 116); g.device.queue.writeBuffer(C, 0, U);
+    P.sigma.forEach((s, i) => U.set([...s, i === 16 ? P.white ?? 0 : Math.min(1, Math.max(0, (0.5 - i / 16) / 0.3))], 48 + i * 4)); U.set(this.corners, 116); g.device.queue.writeBuffer(C, 0, U);
     if (isNew) { g.run(enc, 'develop', 'main', { smp, C, color: I.color, hist: t.histB, outL: t.scene, outHist: t.histA }, t.scene); this.unclip(enc, I); this.fresh = false; }
     if (this.room !== I.roomColor || isNew) { this.room = I.roomColor; if (this.roomOut?.width !== I.roomColor.width || this.roomOut?.height !== I.roomColor.height) { this.roomOut?.destroy(); this.roomOut = g.tex(I.roomColor.width, I.roomColor.height, 'rgba16float', 'roomLight'); } g.run(enc, 'clip', 'room', { smp, C, P: this.sides[0].u, color: I.roomColor, tintR: this.sides[0].lev[0].out, full: t.full4, gainS: t.gainS, alpha: I.alpha!, outL: this.roomOut! }, this.roomOut!); }
     if (isNew && I.color.width === this.w && I.color.height === this.h && this.w > S && this.h > S) this.look(enc, I.color);

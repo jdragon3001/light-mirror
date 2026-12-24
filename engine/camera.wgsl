@@ -56,7 +56,8 @@ fn lensGlow(uv: vec2f) -> vec3f {
   let gl = dot(LW, encode(C, k * (d0 * m + add * dp / d0)) - encode(C, k * (d0 * m + add * dn / d0))) / (2.0 * h) * min(lum(m), 1.0);
   let s0 = sigAt(C, c0.x); let s1 = sigAt(C, dot(LW, mid)); let have = g * s0.xyz; let want = s1.xyz;
   let changed = smoothstep(0.0005, 0.003, max(max(abs(e1.r - e0.r), abs(e1.g - e0.g)), abs(e1.b - e0.b)));
-  let even = 1.0 - smoothstep(0.7, 1.4, want.x * 255.0) * C.grain.y; // share of dither: grain above about one 8-bit step hides the steps by itself, and dither on top made it too fine; fainter grain would be rounded away without it
+  let burn = C.sig[16].w; let flat = select(0.0, smoothstep(burn - 0.012, burn - 0.002, dot(LW, mid)), burn > 0.0); // where this camera burns out it shows neither grain nor dither
+  let even = (1.0 - smoothstep(0.7, 1.4, want.x * 255.0) * C.grain.y) * (1.0 - flat); // share of dither: grain above about one 8-bit step hides the steps by itself, and dither on top made it too fine; fainter grain would be rounded away without it
   let left = gl * gl * s0.xyz * s0.xyz * mix(0.9, 0.25, smoothstep(0.3, 1.0, C.off[0].w)) / (1.0 + q0.w / 8.0) + vec3f(1.3e-6 * (1.0 + even * even), 0.0, 0.0); // rounding to 8 bits, and dither
   let more = sqrt(max(want * want - have * have - left, vec3f(0))) * grain(id.xy, s1.w);
   let less = (1.0 - min(want / max(have, vec3f(1e-6)), vec3f(1))) * g * (toYCC(e0) - c0);
