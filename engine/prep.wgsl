@@ -287,6 +287,9 @@ fn grad(p: vec2i, s: i32) -> vec2f { // Sobel at step s, in log units per pixel;
     if (parts.z > 0.02) { alb *= mix(1.0, eyeLift(uv, viewPos(F, uv, g.w)), parts.z); }
     // Spectacle frames: black plastic reads grey through the lens's haze. Dark goes to black, a silver arm stays.
     let fr = textureSampleLevel(parts1, smp, uv, 0).y; alb *= mix(1.0, smoothstep(0.0, 0.3, lum(alb)), fr);
+    // Part of what the photo shows of cloth is white shine off the threads, not their colour, and the lamp adds its own: take the old one off, or black cloth
+    // comes out grey. Textile fibres (index about 1.5) mirror 0.04. Not for hair: read with the right camera curve, that made hair too dark on exact renders.
+    alb = mix(alb, alb - 0.04 * (1.0 - exp(-max(alb, vec3f(0)) / 0.04)), textureSampleLevel(parts1, smp, uv, 0).x);
     alb *= mix(1.0, 0.55, hair); // hair in the picture is mostly shine, which the fibre model adds itself
     let own = clamp(skin + parts.w, 0.0, 1.0); if (own > 0.01 && textureLoad(fit, vec2i(12, 0), 0).a > 0.5) { var made = cleanSkin(uv, viewPos(F, uv, g.w), parts.w, white);
       // Under even light the photo's own soft shading (eye sockets, creases, under the chin) is no old shadow to remove but
