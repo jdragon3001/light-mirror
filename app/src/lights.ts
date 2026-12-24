@@ -15,14 +15,14 @@ let which = 0.3; export const vary = (x: number) => { which = x - Math.floor(x);
 /** How brightly an even disc of this size would shine. */
 const disc = (l: Lamp) => times(l.rgb as V3, 1 / (Math.PI * l.radius ** 2));
 const globe = (l: Lamp, t: number, k = 0): Prop => ({ shape: 'ball', pos: l.pos, radius: l.radius, color: disc(l), kind: 4, rough: 0.2, blocks: 0, extra: t, variant: 0.05 + 0.9 * ((which + k * 0.37) % 1) });
-/** A bulb on its cord. Clear glass with glowing threads, or frosted glass. */
+/** A bulb on its cord. Clear glass with glowing threads, or frosted glass. The holder is brass, white or steel: a black one took on the tone of a dark cupboard behind it and looked like clear glass. */
 function bulb([l]: Lamp[]): Prop[] {
   const r = l.radius, lx = 0.09 * (pick(1) - 0.5), lz = 0.09 * (pick(2) - 0.5), up: V3 = [lx, 1, lz], top = add(l.pos, up, r * 1.84), yaw = pick(3) * 6.28, L = disc(l), out: Prop[] = [];
-  const [body, rough]: [V3, number] = among(4, [[[0.03, 0.028, 0.026], 0.4], [[0.03, 0.028, 0.026], 0.4], [[0.62, 0.6, 0.55], 0.35], [[0.16, 0.11, 0.07], 0.4]]), cord: V3 = among(5, [[0.02, 0.019, 0.018], [0.02, 0.019, 0.018], [0.5, 0.48, 0.44], [0.17, 0.12, 0.075]]), clear = pick(6) < 0.6;
+  const [body, rough, metal]: [V3, number, number] = among(4, [[[0.7, 0.5, 0.26], 0.35, 1], [[0.62, 0.6, 0.55], 0.35, 0], [[0.7, 0.5, 0.26], 0.35, 1], [[0.6, 0.6, 0.62], 0.3, 1]]), cord: V3 = among(5, [[0.02, 0.019, 0.018], [0.02, 0.019, 0.018], [0.5, 0.48, 0.44], [0.17, 0.12, 0.075]]), clear = pick(6) < 0.6;
   if (clear) { const n = among(7, [4, 6]), len = r * 0.62, R = r * 0.27, slant = 0.13; // threads between a glass post and the bottom of the bulb
     for (let i = 0; i < n; i++) { const a = yaw + (i / n) * 2 * Math.PI, s = i % 2 ? slant : -slant, w = 0.00085, c: V3 = [R * Math.cos(a), r * 0.12, R * Math.sin(a)]; out.push({ ...rod(add(l.pos, c), w, len, times(l.rgb as V3, 1 / (n * 4 * w * len) / 0.785), 0.5, 3), basis: stand(w, len, 0, lx - Math.sin(a) * s, lz + Math.cos(a) * s) }); }
     out.push({ ...rod(add(l.pos, up, r * 1.28), 0.0022, r * 0.5, [0.35, 0.34, 0.32], 0.2), basis: stand(0.0022, r * 0.5, 0, lx, lz) }); }
-  out.push({ shape: 'holder', pos: top, radius: 0.015, basis: stand(1, 1, yaw, lx, lz), color: body, kind: 0, rough, blocks: 0, extra: 0.05 });
+  out.push({ shape: 'holder', pos: top, radius: 0.015, basis: stand(1, 1, yaw, lx, lz), color: body, kind: metal, rough, blocks: 0, extra: 0.05 });
   out.push({ ...rod(add(add(top, up, 0.05), [0, 1.5, 0]), 0.003, 1.5, cord, 0.8), extra: 0.94 }); // its own holder keeps the light off the cord
   out.push({ shape: 'pear', pos: l.pos, radius: r, basis: stand(r, r, yaw, lx, lz), color: clear ? times(l.rgb as V3, 0.9) : L, kind: clear ? 5 : 4, rough: 0.1, blocks: 0, variant: clear ? pick(9) : 1 });
   return out;
