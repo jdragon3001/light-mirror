@@ -7,7 +7,9 @@ photograph really taken under that lamp. We must beat plain normal shading (Lamb
   .venv/bin/python checks/c12_real.py base [folder...]      only the baseline's pictures, which do not change with our engine (a gpu job)
   .venv/bin/python checks/c12_real.py [--sabotage]          the verdict over every person run so far
 Every method gets ONE brightness number per picture (best fit on the face), because the real lamps' strength is unknown.
---sabotage mirrors our lamps left to right: the check must then fail."""
+--sabotage mirrors our lamps left to right: the check must then fail.
+base.png is plain sRGB of a sum of linear pictures (tools/olat.py), so the engine is told that it carries no camera curve, as the other methods
+already assume. The line "old input" shows our score without that; it does not count."""
 import glob,json,os,shutil,subprocess,sys,numpy as np,cv2
 R=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0,R+'/tools'); PY=R+'/.venv/bin/python'
 from olat import load,to_srgb,wide
@@ -28,7 +30,8 @@ if prep:
         if not os.path.exists(d+'/gbuf/meta.json') or '--redo' in flags: cv2.imwrite(d+'/wide.png',wide(cv2.imread(d+'/base.png'))); subprocess.run([PY,R+'/tools/gbuffer.py',d+'/wide.png',d+'/gbuf'],check=True,cwd=R)
         subprocess.run([PY,R+'/tools/olat_calib.py',d],check=True,cwd=R)
     sys.exit()
-def one(d):
+def one(d,old=False):
+    tag=TAG+'_old'*old
     m=json.load(open(d+'/meta.json'))
     if 'calib' not in m: sys.exit('no light directions yet: '+d)
     ids=list(m['lights']); D=np.array([m['lights'][i]['dir'] for i in ids]); pick={}
@@ -41,7 +44,7 @@ def one(d):
     keep=out+'/baseline.npz'; key=json.dumps([[n,D[k].tolist()] for n,k in pick.items()])
     if '--redo' in flags or not os.path.exists(keep) or str(np.load(keep)['key'])!=key: np.savez_compressed(keep,key=key,im=np.stack([np.round(x*255).astype('u1') for x in Baseline()(g,[D[k] for k in pick.values()])]))
     if arg0=='base': return print('baseline kept:',keep,flush=True)
-    json.dump(dict(dim=0,fill=0,lamps=[dict(id=n,pos=(c+1.4*(D[k]*([-1,1,1] if mir else 1))).tolist(),radius=.04,rgb=[4]*3) for n,k in pick.items()]),open(out+'/jobs.json','w')); subprocess.run(['npx','tsx','tools/lampdump.ts',stage(d),out+'/jobs.json',out],check=True,cwd=os.environ.get('C12_ENGINE',R)) # C12_ENGINE: a frozen copy of the project, so the engine cannot change between people
+    json.dump(dict(dim=0,fill=0,curve='camera' if old else 'none',lamps=[dict(id=n,pos=(c+1.4*(D[k]*([-1,1,1] if mir else 1))).tolist(),radius=.04,rgb=[4]*3) for n,k in pick.items()]),open(out+'/jobs.json','w')); subprocess.run(['npx','tsx','tools/lampdump.ts',stage(d),out+'/jobs.json',out],check=True,cwd=os.environ.get('C12_ENGINE',R)) # C12_ENGINE: a frozen copy of the project, so the engine cannot change between people
     import torch,lpips; net=lpips.LPIPS(net='alex',model_path=R+'/data/models/lpips/alex.pth',verbose=False); ten=lambda x:torch.from_numpy(np.ascontiguousarray(x)).permute(2,0,1)[None].float()*2-1; rows=[]
     A=lambda k:np.fromfile(f'{out}/{k}.f16',np.float16).reshape(H,W,4)[...,:3]; alb=A('albP')
     ready=np.load(keep)['im'].astype('f4')/255; raw={}
@@ -50,15 +53,16 @@ def one(d):
         ours=np.fromfile(f'{out}/lamp_{n}.f16',np.float16).reshape(H,W,4)[...,:3].astype('f4'); os.remove(f'{out}/lamp_{n}.f16'); os.remove(f'{out}/mul_{n}.f16'); lam=g.color*cv2.resize(g.lit(D[k]),(W,H))[...,None]
         fit=lambda x,f=face:x*float((x*real)[f].sum()/max((x*x)[f].sum(),1e-9)); P=[real]+[fit(x) for x in (ours,lam,lin(b))]; S=[to_srgb(np.clip(x,0,1))*a for x in P]; ys,xs=np.nonzero(a[...,0]>.5); box=np.s_[ys.min():ys.max()+1,xs.min():xs.max()+1]
         with torch.no_grad(): lp=[float(net(ten(S[0][box]),ten(x[box]))) for x in S[1:]]
-        err=lambda x,f:float(np.abs(np.clip(x,0,1.5)-np.clip(real,0,1.5))[f].mean()/real[f].mean()); er=[err(x,face) for x in P[1:]]; en=[err(fit(x,skin),skin) for x in P[1:]]; rows.append((os.path.relpath(d,R+'/data/olat'),group(d),n,lp,er,en)); raw[n]=np.stack([x[box] for x in P]).astype('f2'); cv2.imwrite(f'{out}/{n}{"_mirrored" if mir else ""}.jpg',(np.hstack([x[box] for x in S])*255).astype('u1')[...,::-1])
-    json.dump(rows,open(f'{out}/{TAG}.json','w'),indent=1); np.savez(f'{out}/{TAG}.npz',dir=np.array([D[k] for k in pick.values()]),face=face[box],skin=skin[box],alb=alb[box],photo=g.color[box].astype('f2'),n=cv2.resize(g.n,(W,H))[box].astype('f2'),**raw)
-if run: [one(d) for d in F]
+        err=lambda x,f:float(np.abs(np.clip(x,0,1.5)-np.clip(real,0,1.5))[f].mean()/real[f].mean()); er=[err(x,face) for x in P[1:]]; en=[err(fit(x,skin),skin) for x in P[1:]]; rows.append((os.path.relpath(d,R+'/data/olat'),group(d),n,lp,er,en)); raw[n]=np.stack([x[box] for x in P]).astype('f2'); old or cv2.imwrite(f'{out}/{n}{"_mirrored" if mir else ""}.jpg',(np.hstack([x[box] for x in S])*255).astype('u1')[...,::-1])
+    json.dump(rows,open(f'{out}/{tag}.json','w'),indent=1); np.savez(f'{out}/{tag}.npz',dir=np.array([D[k] for k in pick.values()]),face=face[box],skin=skin[box],alb=alb[box],photo=g.color[box].astype('f2'),n=cv2.resize(g.n,(W,H))[box].astype('f2'),**raw)
+if run: [one(d,o) for d in F for o in ((False,) if arg0=='base' else (False,True))]
 if arg0=='base': sys.exit()
-rows=[r for d in F if os.path.exists(f:=R+'/out/checks/c12/'+os.path.relpath(d,R+'/data/olat').replace('/','_')+f'/{TAG}.json') for r in json.load(open(f))]; good=bool(rows); names=('ours','plain','PIXLRelight')
+read=lambda tag:[r for d in F if os.path.exists(f:=R+'/out/checks/c12/'+os.path.relpath(d,R+'/data/olat').replace('/','_')+f'/{tag}.json') for r in json.load(open(f))]; rows=read(TAG); good=bool(rows); names=('ours','plain','PIXLRelight')
 def line(t,rs):
     q=np.array([r[3]+r[4]+r[5] for r in rs]); m=q.mean(0); ok=m[0]<min(m[1:3]) and m[3]<min(m[4:6]); print(('ok   ' if ok else 'FAIL ')+f'C12 {t} ({len(rs)} pictures): LPIPS '+', '.join(f'{n} {v:.3f}' for n,v in zip(names,m))+'; face light error '+', '.join(f'{n} {v:.3f}' for n,v in zip(names,m[3:6]))+'; with neck '+' / '.join(f'{v:.3f}' for v in m[6:])+f'; ours best {int((q[:,0]==q[:,:3].min(1)).sum())} / {int((q[:,3]==q[:,3:6].min(1)).sum())}'); return ok
 for k in sorted({r[1] for r in rows}): good&=line('skin '+k,[r for r in rows if r[1]==k])
 for k in WANT:
     s=[r for r in rows if r[2]==k]; s and line('  lamp '+k,s)
 if rows: good&=line('all',rows)
+if was:=read(TAG+'_old'): line('all, old input',was)
 sys.exit(0 if good else 1)
