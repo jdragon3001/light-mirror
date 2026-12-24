@@ -61,6 +61,15 @@ fn bendAt(uv: vec2f) -> f32 {
   for (var i = 0; i < 4; i++) { m += normalize(textureSampleLevel(geoP, smp, uv + e * vec2f(f32(i % 2) * 2.0 - 1.0, f32(i / 2) * 2.0 - 1.0), 0).xyz + vec3f(0, 0, 1e-5)) * 0.25; }
   let r = min(length(m), 1.0); return max((1.0 - r) / max(r, 0.1) - 0.002, 0.0);
 }
+/// Where a finger ends in front of the face, the depth map's edge and the picture's miss each other by a pixel or two, and a fingertip pixel
+/// lit as the face behind it is a bright broken line. Its colour says that it belongs to the finger: the step from here to where the light is read.
+fn ownSide(uv: vec2f, c: vec3f) -> vec2f {
+  let z = textureSampleLevel(geoP, smp, uv, 0).w; let r = 3.0 * F.full.y / 720.0 / F.full; var near = vec3f(uv, z); var far = near;
+  for (var i = 0; i < 8; i++) { let t = 0.7854 * f32(i); let u = uv + r * vec2f(cos(t), sin(t)); let d = textureSampleLevel(geoP, smp, u, 0).w; if (d < near.z) { near = vec3f(u, d); } if (d > far.z) { far = vec3f(u, d); } }
+  if (z - near.z < 0.02) { return vec2f(0); }
+  let n = textureSampleLevel(albP, smp, near.xy, 0); let f = textureSampleLevel(albP, smp, far.xy, 0);
+  return select(vec2f(0), near.xy - uv, min(n.a, f.a) > 0.9 && distance(c, n.rgb) < distance(c, f.rgb));
+}
 fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: vec3f, m: Mat) -> vec3f {
   var s: Surface; s.pos = P; s.n = n; s.nDetail = normalize(nd.xyz); s.view = normalize(-P); s.albedo = alb; s.thickness = m.thick;
   s.strandDir = vec3f(m.strand.x, -m.strand.y, 0.0) * m.strand.z; s.roughness = 0.0; s.px = -P.z / F.focal;
@@ -99,7 +108,7 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
     // Cloth fibres and the down on skin stand out from the outline and catch a lamp behind.
     let bare = p1.x * 0.0010 + (skin + p0.w) * 0.0003;
     if (bare > 1e-5 && m.inside < 0.003) {
-      let H = select(0.0003, 0.0010, p1.x > 0.5); let cover = clamp((H - m.inside) / (1.5 * s.px) + 0.5, 0.0, 1.0) * min(H / s.px, 1.0); let w = normalize(d); let c = -dot(w, s.view);
+      let H = select(0.0003, 0.0010, p1.x > 0.5); let cover = clamp((H - abs(m.inside)) / (1.5 * s.px) + 0.5, 0.0, 1.0) * min(H / s.px, 1.0); let w = normalize(d); let c = -dot(w, s.view);
       let phase = 0.75 / (4.0 * PI * pow(1.25 - c, 1.5)); // g = 0.5
       fringe += l.rgb / dot(d, d) * phase * 0.22 * cover * max(v, exp(-path / 0.006)) * min(p1.x + skin + p0.w, 1.0) * mix(vec3f(0.5), sqrt(alb), 0.6); }
     if (eye > 0.02) {
@@ -127,12 +136,14 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
   let sz = textureDimensions(outL); if (any(id.xy >= sz)) { return; }
   let uv = (vec2f(id.xy) + 0.5) / vec2f(sz);
   let ap = textureLoad(albP, id.xy, 0); let ar = textureLoad(albR, id.xy, 0); let a = ap.a;
-  let dn = textureLoad(detN, id.xy, 0);
   var c = vec3f(0);
   if (a > 0.003) {
-    let g = textureSampleLevel(geoP, smp, uv, 0); let P = viewPos(F, uv, g.w); let e = textureLoad(rim, id.xy, 0); let pxM = g.w / F.focal;
+    let e = textureLoad(rim, id.xy, 0); let pxM = textureSampleLevel(geoP, smp, uv, 0).w / F.focal;
     // Wisps lie outside the map of parts: they are what the outline beside them is.
     let safe = 3.0 * F.full.y / 720.0; let q = uv - e.xy * e.w * max(safe - e.z / pxM, 0.0) / F.full;
+    // At and past the outline the picture shows only a blur of what lies just inside it. The thin edge that turns side-on there is under a pixel wide; giving its light
+    // to every half covered pixel drew a bright line round fingers, partly outside them. So the light is read 3 pixels in. Hair keeps its own place: wisps do stand outside.
+    let at = mix(q, uv, textureSampleLevel(parts0, smp, q, 0).y) + ownSide(uv, ap.rgb); let g = textureSampleLevel(geoP, smp, at, 0); let P = viewPos(F, uv, g.w); let dn = textureSampleLevel(detN, smp, at, 0);
     let x = select(0.05, max(e.z, 0.0), e.w > 0.5); let th = textureSampleLevel(thick, smp, q, 0).x; let chord = select(th, min(th, 0.6 * (sqrt(max(x - 0.0025, 0.0)) + 0.45 * sqrt(min(x + 1e-4, 0.0025)))), e.w > 0.5); // the outer 2.5 mm of hair is loose
     var p0 = textureSampleLevel(parts0, smp, q, 0); var lock = 1.0; var skinC = ap.rgb;
     // What the lens mirrors of the old room is not the colour of the skin behind it, and must not light up with the lamp.
@@ -149,8 +160,8 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
       lock = pow(clamp((lum(ap.rgb) + 0.004) / (mean + 0.004), 0.4, 2.2), 1.25); } // shine follows the colour, so its contrast is a little higher
     var tuft = 0.0; var way = vec4f(0); for (var i = 0; i < 6; i++) { let t = 1.0472 * f32(i); let u = q + select(2.5, 5.0, i % 2 == 1) * F.full.y / 720.0 * vec2f(cos(t), sin(t)) / F.full; let y = textureSampleLevel(parts0, smp, u, 0).y; if (y > 0.02) { tuft += y; way += y * textureSampleLevel(thru, smp, u, 0); } }
     way /= max(tuft, 1e-3); tuft *= 1.0 - bar;
-    c += a * lit(P, normalize(g.xyz), dn, skinC, textureSampleLevel(visP, smp, uv, 0), textureSampleLevel(irrP, smp, uv, 0).rgb,
-      textureSampleLevel(bncP, smp, uv, 0).rgb, Mat(p0, p1, th, textureSampleLevel(thru, smp, q, 0), vec4f(0), 1.0 - a, bendAt(uv), x, chord, lock, tuft / 6.0, way));
+    c += a * lit(P, normalize(g.xyz), dn, skinC, textureSampleLevel(visP, smp, at, 0), textureSampleLevel(irrP, smp, at, 0).rgb,
+      textureSampleLevel(bncP, smp, at, 0).rgb, Mat(p0, p1, th, textureSampleLevel(thru, smp, q, 0), vec4f(0), 1.0 - a, bendAt(at), select(0.05, e.z, e.w > 0.5), chord, lock, tuft / 6.0, way));
     if (ls.x > 0.01) { c += lensGlint(pl, uv, i32(ls.y)) * ls.x * smoothstep(0.0, 0.0015, ls.z); }
   }
   if (a < 0.997) {
