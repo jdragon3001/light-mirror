@@ -17,6 +17,12 @@ export async function device() {
   const a = (await gpu.requestAdapter({ powerPreference: 'high-performance' }))!;
   const d = await a.requestDevice({ requiredFeatures: ['float32-filterable', 'timestamp-query'] as GPUFeatureName[],
     requiredLimits: { maxStorageTexturesPerShaderStage: 8, maxSampledTexturesPerShaderStage: 32, maxBufferSize: 1 << 30, maxStorageBufferBindingSize: 1 << 30 } });
+  // macOS resets the graphics chip for everyone when one piece of work holds it too long, so each pass is handed over as a piece of its own.
+  const make = d.createCommandEncoder.bind(d), send = d.queue.submit.bind(d.queue), parts = new WeakMap<object, GPUCommandBuffer[]>();
+  d.createCommandEncoder = ((o?: GPUCommandEncoderDescriptor) => { const all = [make(o)]; let used = false; return new Proxy({}, { get: (_, k: string) => (...v: any[]) => {
+    if (k === 'finish') { const b = all.map(c => c.finish()), key = {}; parts.set(key, b); return key; }
+    if (/^begin/.test(k)) { if (used) all.push(make(o)); used = true; } return (all[all.length - 1] as any)[k](...v); } }); }) as any;
+  d.queue.submit = ((l: Iterable<object>) => { for (const x of l) for (const b of parts.get(x) ?? [x as GPUCommandBuffer]) send([b]); }) as any;
   d.onuncapturederror = (e: any) => { console.error('GPU:', e.error.message); process.exitCode = 1; };
   return d;
 }
