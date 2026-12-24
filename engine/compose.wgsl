@@ -53,7 +53,7 @@ fn poreAt(P: vec3f, px: f32) -> f32 {
   let near = smoothstep(1.0, 0.55, px / 0.0010); let far = smoothstep(1.0, 0.55, px / 0.0021);
   return ((grainAt(p / 0.0010) + grainAt(r * p / 0.0008 + 9.1) - 1.0) * near + (grainAt(r * p / 0.0021 + 41.3) - 0.5) * far) * 1.2;
 }
-struct Mat { p0: vec4f, p1: vec4f, thick: f32, thru: vec4f, strand: vec4f, edge: f32, bend: f32, inside: f32, chord: f32, lock: f32 }
+struct Mat { p0: vec4f, p1: vec4f, thick: f32, thru: vec4f, strand: vec4f, edge: f32, bend: f32, inside: f32, chord: f32, lock: f32, tuft: f32 /* share of hair around */, way: vec4f /* metres of hair to each lamp, evened out: the strands come from the photo */ }
 /// How much the normals disagree within this pixel's reach (0 = flat). On a thin frame, or where the nose ends in
 /// front of the cheek, only a sliver of the pixel mirrors the lamp, so shine is spread by it (Tokuyoshi and Kaplanyan 2019).
 fn bendAt(uv: vec2f) -> f32 {
@@ -72,7 +72,7 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
   let crown = P - (F.faceO.xyz + F.faceY.xyz * 0.11); let locks = (vec2f(grainAt(P.xy * 70.0 - F.faceO.xy * 70.0), grainAt(P.xy * 70.0 - F.faceO.xy * 70.0 + 17.3)) - 0.5) * 0.035;
   let fall = 0.5 * normalize(select(vec3f(0, -1, 0), crown - s.view * dot(crown, s.view) + vec3f(locks.x, locks.y - 0.02, 0), F.faceO.w > 0.0)); // hair runs away from the crown, in locks that lean a little
   let skin = p0.x + p1.w; let hair = p0.y; let eye = p0.z;
-  var a = vec3f(1e-5); var b = vec3f(1e-5); var spec = vec3f(0); var fringe = vec3f(0); var own = vec3f(0);
+  var a = vec3f(1e-5); var b = vec3f(1e-5); var spec = vec3f(0); var fringe = vec3f(0); var own = vec3f(0); var own2 = vec3f(0);
   for (var i = 0u; i < min(u32(F.nLights), 4u); i++) {
     let L = F.lights[i]; if (L.on < 0.5) { continue; }
     let l = Light(L.pos, L.radius, L.rgb); let v = vis[i];
@@ -91,6 +91,11 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
       // takes a weak shine from the front; from behind the light comes through and round it whatever its colour.
       let deep = mix(mix(0.1, 1.0, smoothstep(0.004, 0.12, lum(alb))), 1.0, smoothstep(0.0, 0.5, -dot(normalize(d), s.view)));
       spec += h.specular * open * hair * m.lock * deep; own += h.diffuse * open * hair * mix(1.0, m.lock, 0.5); }
+    // Strand after strand hands the light on: on exact renders 2 to 3 cm of brown hair with the lamp behind still glow, 5 cm do not. It takes on the hair's colour on its way; black hair swallows most.
+    if (m.tuft > 0.02) { let way = m.way[i]; let through = smoothstep(0.012, 0.021, way) * exp(-pow(way / 0.036, 3.0)) * smoothstep(0.0, 0.6, -dot(normalize(d), s.view));
+      let mean = (lum(alb) + 0.004) / pow(m.lock, 0.8) - 0.004;
+      let g = min(alb.g, 0.75 * alb.r); let dye = mix(vec3f(alb.r, g, min(alb.b, 0.85 * g)), alb, smoothstep(0.15, 0.35, mean)); let hue = pow(dye / max(lum(dye), 1e-4), vec3f(1.5)); // pigment always lets more red through than green: a greenish photo must not give green hair. White hair has none
+      own2 += l.rgb / dot(d, d) * 0.0125 * through * hue / max(dot(hue, vec3f(1.0 / 3.0)), 1e-3) * smoothstep(0.0, 0.045, mean) * m.lock * m.tuft; }
     // Cloth fibres and the down on skin stand out from the outline and catch a lamp behind.
     let bare = p1.x * 0.0010 + (skin + p0.w) * 0.0003;
     if (bare > 1e-5 && m.inside < 0.003) {
@@ -114,9 +119,9 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
   let bareSkin = min(skin + p0.w, 1.0); let pore = select(0.0, poreAt(P, s.px), bareSkin > 0.02); spec *= mix(1.0, 2.0 * nd.w * exp(0.06 * pore), bareSkin);
   // Flesh glows into its own creases, red most: fine relief is softer in red than in blue.
   let relief = mix(vec3f(1), clamp(a / b, vec3f(0.3), vec3f(2.2)), mix(vec3f(1), vec3f(0.45, 0.7, 0.85), min(skin + p0.w, 1.0))) * (1.0 + 0.025 * pore * bareSkin);
-  if (F.debug == 1.0) { return irr * relief; } if (F.debug == 2.0) { return spec + fringe; } if (F.debug == 4.0) { return irr; }
+  if (F.debug == 1.0) { return irr * relief; } if (F.debug == 2.0) { return spec + fringe + own2; } if (F.debug == 4.0) { return irr; }
   // The white of the eye sits in the lids' shade and scatters light: tie it to the light on the skin around it.
-  return alb * (irr * relief * (1.0 - hair - 0.65 * eye) + own + bnc) + spec + fringe;
+  return alb * (irr * relief * (1.0 - hair - 0.65 * eye) + own + bnc) + spec + fringe + own2;
 }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let sz = textureDimensions(outL); if (any(id.xy >= sz)) { return; }
@@ -142,15 +147,17 @@ fn lit(P: vec3f, n: vec3f, nd: vec4f, alb: vec3f, vis: vec4f, irr: vec3f, bnc: v
     var p1 = textureSampleLevel(parts1, smp, q, 0); let t = undecided(F, P, p0, p1.x); p0.x += t.x; p0.y += t.y; p1.x -= t.x + t.y;
     if (p0.y > 0.02) { var mean = 0.0; for (var i = 0; i < 12; i++) { let t = 1.0472 * f32(i) + 0.5 * f32(i / 6); let r = select(3.0, 7.0, i > 5) * F.full.y / 720.0; let y = textureSampleLevel(albP, smp, uv + r * vec2f(cos(t), sin(t)) / F.full, 0); mean += mix(lum(ap.rgb), lum(y.rgb), y.a) / 12.0; }
       lock = pow(clamp((lum(ap.rgb) + 0.004) / (mean + 0.004), 0.4, 2.2), 1.25); } // shine follows the colour, so its contrast is a little higher
+    var tuft = 0.0; var way = vec4f(0); for (var i = 0; i < 6; i++) { let t = 1.0472 * f32(i); let u = q + select(2.5, 5.0, i % 2 == 1) * F.full.y / 720.0 * vec2f(cos(t), sin(t)) / F.full; let y = textureSampleLevel(parts0, smp, u, 0).y; if (y > 0.02) { tuft += y; way += y * textureSampleLevel(thru, smp, u, 0); } }
+    way /= max(tuft, 1e-3); tuft *= 1.0 - bar;
     c += a * lit(P, normalize(g.xyz), dn, skinC, textureSampleLevel(visP, smp, uv, 0), textureSampleLevel(irrP, smp, uv, 0).rgb,
-      textureSampleLevel(bncP, smp, uv, 0).rgb, Mat(p0, p1, th, textureSampleLevel(thru, smp, q, 0), vec4f(0), 1.0 - a, bendAt(uv), x, chord, lock));
+      textureSampleLevel(bncP, smp, uv, 0).rgb, Mat(p0, p1, th, textureSampleLevel(thru, smp, q, 0), vec4f(0), 1.0 - a, bendAt(uv), x, chord, lock, tuft / 6.0, way));
     if (ls.x > 0.01) { c += lensGlint(pl, uv, i32(ls.y)) * ls.x * smoothstep(0.0, 0.0015, ls.z); }
   }
   if (a < 0.997) {
     var wall = vec3f(1); if (a < 0.02) { wall = speck(albR, smp, F, uv); }
     let g = textureSampleLevel(geoR, smp, uv, 0); let P = viewPos(F, uv, max(g.w, 0.05)); let n = normalize(g.xyz);
     c += (1.0 - a) * select(vec3f(0), lit(P, n, vec4f(n, 0), ar.rgb * wall, textureSampleLevel(visR, smp, uv, 0), textureSampleLevel(irrR, smp, uv, 0).rgb,
-      textureSampleLevel(bncR, smp, uv, 0).rgb, Mat(vec4f(0), vec4f(0), 0.3, vec4f(1), vec4f(0), 0.0, 0.0, 1.0, 0.3, 1.0)), g.w > 0.05);
+      textureSampleLevel(bncR, smp, uv, 0).rgb, Mat(vec4f(0), vec4f(0), 0.3, vec4f(1), vec4f(0), 0.0, 0.0, 1.0, 0.3, 1.0, 0.0, vec4f(0))), g.w > 0.05);
   }
   // A bare ball of light, hidden by whatever stands in front of it. Lamps with a body (glass, flame) are drawn in props.wgsl.
   var orb = vec3f(0);
