@@ -305,6 +305,12 @@ fn grad(p: vec2i, s: i32) -> vec2f { // Sobel at step s, in log units per pixel;
   }
   // The sheen of cloth sits on the same threads that show in the picture: bright thread, bright sheen. A flat sheen would lay a film over the weave.
   let cloth = textureSampleLevel(parts1, smp, uv, 0).x; if (cloth > 0.02) { var around = b.a; for (var i = 0; i < 8; i++) { let t = 0.7854 * f32(i); let r = select(1.5, 3.0, i % 2 == 1); around += L(p + vec2i(round(r * vec2f(cos(t), sin(t))))); } shine *= mix(1.0, exp(clamp(b.a - around / 9.0, -1.2, 0.6)), cloth); }
+  // Towards the hairline fine hairs cover the skin and shade it: exact renders fall to half over the last centimetre. Evened out as skin, it ends in a bright cut instead.
+  // The photo shows that fall under any light, so near hair colour and shine follow it, measured against the skin around.
+  let bare = clamp(skin * (1.0 - hair), 0.0, 1.0); if (bare > 0.05) {
+    var tuft = 0.0; /* from the outside in: most skin has no hair near and stops half way */ var ref2 = vec2f(1e-4 * exp(2.0 * b.a), 1e-4); let R = 0.012 * F.focal / g.w;
+    for (var i = 15; i >= 0; i--) { if (i == 8 && tuft == 0.0) { break; } let t = 2.399963 * f32(i); let q = uv + R * sqrt((f32(i) + 0.5) / 16.0) * vec2f(cos(t), sin(t)) / F.full; let m = textureSampleLevel(parts0, smp, q, 0).xy; tuft += m.y / 16.0; if (m.x > 0.5) { ref2 += vec2f(exp(2.0 * textureSampleLevel(base, smp, q, 0).a), 1); } }
+    let near = smoothstep(0.0, 0.3, tuft) * bare; let fall = exp(0.8 * clamp(b.a - 0.5 * log(ref2.x / ref2.y), -1.6, 0.0)); alb *= mix(1.0, fall, near); shine *= mix(1.0, 0.6 * fall, near); }
   textureStore(outP, id.xy, vec4f(cap(alb), a));
 
   // Relief: dark is deep. A dip of h millimetres darkens by about h / 0.6 in log light. Grain is told from
