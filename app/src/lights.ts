@@ -45,8 +45,19 @@ function neon(l: Lamp[]): Prop[] {
 }
 /** A lamp on a stand: round frosted head, black housing under it, pole down out of the picture. */
 const posted = (l: Lamp, variant = 2): Prop[] => { const r = l.radius, k = r / 0.02, p = l.pos, dark: V3 = [0.025, 0.025, 0.027]; return [{ ...globe(l, 0), variant }, { shape: 'holder', pos: [p[0], p[1] - r * 0.9, p[2]], radius: r * 0.8, basis: [0.8 * k, 0, 0, 0, -0.8 * k, 0, 0, 0, -0.8 * k], color: dark, kind: 0, rough: 0.5, blocks: 0, extra: 0.3 }, { ...rod([p[0], p[1] - r * 2.8 - 1.4, p[2]], 0.009, 1.4, dark, 0.4), extra: 0.9 }]; };
+/** The orb: one LED filament wound into a ball like yarn, turning slowly. Every turn is a round hoop, each tilted a little further than the last. */
+function wound([l]: Lamp[], t: number): Prop[] {
+  const M = 320, T = 11, R = l.radius, w = 0.0005, out: Prop[] = [], P: V3[] = [];
+  for (let i = 0; i < M; i++) { const u = i / M, s = u * T * 2 * Math.PI, a = u * 2 * Math.PI, tilt = 1.15 + 0.75 * Math.sin(a * 2), r = R * (0.95 + 0.05 * Math.sin(a * 7)), yaw = a + t * 0.35, x = Math.cos(s), y = Math.sin(s) * Math.sin(tilt), z = Math.sin(s) * Math.cos(tilt); P.push([r * (x * Math.cos(yaw) + z * Math.sin(yaw)), r * y, r * (z * Math.cos(yaw) - x * Math.sin(yaw))]); }
+  const glow = times(l.rgb as V3, 0);
+  let long = 0; const seg = P.map((a, i) => { const b = P[(i + 1) % M], d = add(b, a, -1), h = Math.hypot(...d) / 2; long += h; return { a, d, h }; });
+  glow.forEach((_, i) => (glow[i] = (l.rgb[i] as number) / (4 * w * long) / 0.785 * 0.045)); // drawn far dimmer than it shines, as an eye sees it: at its true brightness the camera melts the winding into a white disc
+  for (const { a, d, h } of seg) { const y = times(d, 0.5 / h), q: V3 = Math.abs(y[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], X = [q[1] * y[2] - q[2] * y[1], q[2] * y[0] - q[0] * y[2], q[0] * y[1] - q[1] * y[0]], n = Math.hypot(...X), x = X.map(v => v / n), z = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]], H = h * 1.04;
+    out.push({ ...rod(add(add(l.pos, a), d, 0.5), w, H, glow, 0.5, 3), basis: [x[0] * w, y[0] * H, z[0] * w, x[1] * w, y[1] * H, z[1] * w, x[2] * w, y[2] * H, z[2] * w] }); }
+  return out;
+}
 export const LOOKS: Look[] = [
-  { id: 'orb', name: 'Orb', dot: '#ffb765', room: 0.55, power: 0.3, color: kelvin(2900), make: (at, _t, p, c) => [lamp(at, 0.035, c, p, 'none')], body: ([l], t) => [globe(l, t)] },
+  { id: 'orb', name: 'Orb', dot: '#ffb765', room: 0.4, power: 0.42, color: kelvin(2900), make: (at, _t, p, c) => [lamp(at, 0.045, c, p, 'none')], body: wound },
   { id: 'bulb', name: 'Bulb', dot: 'radial-gradient(circle at 50% 60%,#fff3d6 45%,#6b5230 50%)', room: 0.45, power: 0.34, color: kelvin(2700), make: (at, t, p, c) => { const s = 0.006 * Math.sin(t * 1.9); return [lamp([at[0] + s, at[1], at[2] + 0.004 * Math.sin(t * 1.5 + 1)], 0.03, c, p, 'none')]; }, body: bulb },
   { id: 'candle', name: 'Candle', dot: '#ff8a2b', room: 0.35, power: 0.16, color: [2, 0.7, 0.22], /* 1900 K, with the blue that ten photographs of candlelight show: a twentieth to a quarter of the red, never none. Without it a wall near the flame clips to lemon yellow */ make: (at, t, p, c) => [lamp(add(at, sway(t)), 0.011, c, p * flicker(t), 'none')], body: candle },
   { id: 'pair', name: 'Two orbs', dot: 'linear-gradient(90deg,#ff7a3c 50%,#4aa3ff 50%)', room: 0.4, power: 0.24, make: (at, _t, p, _c, h) => [lamp(at, 0.03, kelvin(2400), p, 'none'), lamp([2 * h[0] - at[0], at[1] * 0.6 + h[1] * 0.4, 2 * h[2] - at[2] + 0.12], 0.03, [0.25, 0.75, 2.6], p * 0.9, 'none')], body: (l, t) => l.slice(0, 2).map((x, i) => globe(x, t, i)) },

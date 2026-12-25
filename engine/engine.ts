@@ -52,7 +52,7 @@ export class LightEngine {
     this.uSss = this.fill([s.sssSamples, 1, 0, 0]);
     this.uBloom = this.fill([0.72, 0, 0, 0]);
     this.uProps = g.uniform(16 + 64 * 16, 'Props');
-    this.bInst = device.createBuffer({ size: 80 * 256, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.bInst = device.createBuffer({ size: 80 * 640, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     for (const m of [sphereMesh(), shardMesh(), rodMesh(), ...Object.values(LAMP_MESHES).map(f => f())]) this.meshes.push(this.mesh(m));
     const G = (n: string, k = 1, f: GPUTextureFormat = 'rgba16float') => (this.t[n] = g.tex(w * s.geoScale * k, h * s.geoScale * k, f, n));
     const Full = (n: string, f: GPUTextureFormat = 'rgba16float') => (this.t[n] = g.tex(w, h, f, n));
@@ -91,7 +91,7 @@ export class LightEngine {
     this.device.queue.writeBuffer(this.uF, 0, u);
 
     // Virtual balls: spheres first, then shards, so each mesh draws one run of instances.
-    const balls = props.filter(p => !p.shape || p.shape === 'ball').slice(0, 200), shards = props.filter(p => p.shape === 'shard').slice(0, 200 - balls.length), rods = props.filter(p => p.shape === 'rod').slice(0, 16);
+    const balls = props.filter(p => !p.shape || p.shape === 'ball').slice(0, 200), shards = props.filter(p => p.shape === 'shard').slice(0, 200 - balls.length), rods = props.filter(p => p.shape === 'rod').slice(0, 360);
     const bodies = Object.keys(LAMP_MESHES).map(k => props.filter(p => p.shape === k).slice(0, k === 'balloon' ? 24 : 3)), all = [...balls, ...shards, ...rods, ...bodies.flat()];
     const pu = new Float32Array(this.uProps.size / 4), iu = new Float32Array(all.length * 20); const solid = all.filter(p => p.blocks > 0).sort((a, b) => b.radius - a.radius).slice(0, 32);
     pu[0] = solid.length; solid.forEach((p, i) => { pu.set([...p.pos, p.radius], 4 + i * 4); pu.set([...p.color, p.blocks], 132 + i * 4); });

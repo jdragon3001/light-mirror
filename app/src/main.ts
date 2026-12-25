@@ -2,10 +2,10 @@ import { LightEngine, LIVE, type Lamp } from '../../engine/engine.ts';
 import { SHADERS } from './shaders.ts'; import { LOOKS, kelvin, vary } from './lights.ts'; import { buildUI, type UI } from './ui.ts'; import { Screen } from './view/screen.ts'; import { Orbit } from './view/orbit.ts';
 import type { BallKind, HandState, Hands, Perception, Seen, V3, World } from './types.ts';
 const q = new URLSearchParams(location.search), canvas = document.querySelector('canvas')!;
-const START: UI = { look: 'orb', bright: 0, warm: 0.12, room: 0.55, muted: false, space: false, compare: false };
+const START: UI = { look: 'orb', bright: 0, warm: 0.12, room: 0.4, muted: false, space: false, compare: false };
 const ui: UI = { ...START }; const orbit = new Orbit();
 let world: World | null = null, hands: Hands | null = null, sound: any = null, handStates: HandState[] = [];
-let orb: V3 = [0.26, 0.05, -0.5], goal: V3 = [...orb], auto = true, autoT = 0, head: V3 = [0, 0, -0.65], held: 'orb' | number | null = null, seen: Seen | null = null, holdZ = 0.5, colorTouched = false;
+let orb: V3 = [0.26, 0.05, -0.5], goal: V3 = [...orb], auto = true, autoT = 0, head: V3 = [0, 0, -0.65], held: 'orb' | number | null = null, seen: Seen | null = null, holdZ = 0.5, front = false, mouse: PointerEvent | null = null, colorTouched = false;
 const w = window as any; w.mirror = { ui, cam: () => structuredClone(orbit.now), state: () => ({ orb, goal, auto, head, held, frames, fps, seen: seen?.id, hands: handStates.length, lamps }) };
 vary(Math.random()); let drawn: any[] = [], lamps: Lamp[] = [], frames = 0, fps = 0;
 /** Colour slider: candle orange -> white -> blue sky -> violet -> pink. */
@@ -16,7 +16,7 @@ const act = { on(k: string, v?: any) {
   else if (k === 'change' && v === 'warm') colorTouched = true;
   else if (k === 'ball') { if (world) { const s = Math.random() * 0.1 - 0.05; world.spawn(v as BallKind, [head[0] + (Math.random() < 0.5 ? -1 : 1) * 0.24 + s, head[1] + 0.12, Math.min(-0.35, head[2] + 0.12)]); } else view.note('The room is still being measured'); }
   else if (k === 'clear') world?.clear(); else if (k === 'space') { ui.space = !ui.space; } else if (k === 'mute') { ui.muted = !ui.muted; sound?.setMuted(ui.muted); }
-  else if (k === 'reset') { Object.assign(ui, START, { space: ui.space, muted: ui.muted }); auto = true; colorTouched = false; world?.clear(); orbit.reset(); } else if (k === 'film') recordFilm(); else if (k === 'stop') stopCamera('The camera is off.', 'Start the camera'); else if (k === 'say') say(v);
+  else if (k === 'reset') { Object.assign(ui, START, { space: ui.space, muted: ui.muted }); auto = true; front = false; colorTouched = false; world?.clear(); orbit.reset(); } else if (k === 'film') recordFilm(); else if (k === 'stop') stopCamera('The camera is off.', 'Start the camera'); else if (k === 'say') say(v);
   else if (k === 'angle') { orbit.auto = false; orbit.angle(v[0], v[1]); } else if (k === 'turn') orbit.auto = !orbit.auto;
   view.sync();
 } };
@@ -61,7 +61,8 @@ async function boot() {
     if (world && s.id !== bodyId) { bodyId = s.id; world.setBody(s); }
     handStates = hands?.update(s.time || now) ?? []; if ('setHands' in eyes) (eyes as any).setHands(handStates); move(dt); world?.step(dt, handStates);
     const o = world?.orb(); if (o?.held && held !== 'orb') { goal = inRoom([...o.pos]); orb = [...goal]; auto = false; }
-    const l = LOOKS.find(l => l.id === ui.look)!, t = now / 1000; lamps = l.make(orb, t, l.power * 2 ** ui.bright, colorTouched || !l.color ? hue(ui.warm) : l.color, head);
+    const l = LOOKS.find(l => l.id === ui.look)!, t = now / 1000, hid = s.face ? Math.max(0, Math.min(1, (head[2] - orb[2]) / 0.12)) * Math.max(0, Math.min(1, 1.6 - Math.hypot((orb[0] - head[0]) / 0.17, (orb[1] - head[1]) / 0.21))) : 0; // the head hides it: a camera opens up, so the halo and the wall come up
+    lamps = l.make(orb, t, l.power * (1 + 3 * hid) * 2 ** ui.bright, colorTouched || !l.color ? hue(ui.warm) : l.color, head);
     for (const f of world?.orbs() ?? []) if (lamps.length < 4) lamps.push({ pos: f.pos, radius: f.radius, rgb: f.rgb });
     engine.s.roomDim += ((ui.compare ? 1 : ui.room) - engine.s.roomDim) * Math.min(1, dt * 5); const enc = device.createCommandEncoder(), props = [...(world?.props() ?? []), ...(l.body?.(lamps, t) ?? [])];
     drawn = props; engine.render(enc, { ...s.inputs, id: s.id }, ui.compare ? [] : lamps, s.fovY, s.face, ui.compare ? [] : props); shown = Math.min(1, shown + dt * 1.2);
@@ -84,17 +85,22 @@ function move(dt: number) {
   if (auto && held === null) { autoT += dt; const a = autoT * 0.42 + 0.5; goal = [head[0] + 0.25 * Math.cos(a), head[1] + 0.03 + 0.06 * Math.sin(autoT * 0.31), head[2] + 0.02 + 0.24 * Math.sin(a)]; }
   goal = inRoom(goal); const k = 1 - Math.exp(-dt * (held === 'orb' ? 18 : 5)); orb = orb.map((v, i) => v + (goal[i] - v) * k) as V3; if (!world?.orb().held) world?.setOrb(orb);
 }
+/** Carried across the head the light goes behind it, unless he has brought it nearer than his face with the wheel. */
+function carry(e: PointerEvent): V3 {
+  if (front || !seen?.face) return ray(e, holdZ); const z = -head[2], p = ray(e, z), d = Math.hypot((p[0] - head[0]) / 0.17, (p[1] - head[1]) / 0.21), k = Math.min(1, Math.max(0, (1.25 - d) / 0.5)); return ray(e, holdZ + Math.max(0, z + 0.15 - holdZ) * k * k * (3 - 2 * k));
+}
 const ray = (e: PointerEvent, z: number): V3 => { const [x, y] = viewPic(e); const s = seen!, f = (0.5 * s.height) / Math.tan(s.fovY / 2); return [((x - 0.5) * s.width * z) / f, (-(y - 0.5) * s.height * z) / f, -z]; };
 const viewPic = (e: PointerEvent): [number, number] => { const s = seen!, a = innerWidth / innerHeight, b = s.width / s.height, sx = a > b ? 1 : a / b, sy = a > b ? b / a : 1; return [1 - ((e.clientX / innerWidth - 0.5) * sx + 0.5), (e.clientY / innerHeight - 0.5) * sy + 0.5]; };
 let px = 0, py = 0;
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('pointerdown', e => { if (!seen) return; canvas.setPointerCapture(e.pointerId); canvas.classList.add('held'); px = e.clientX; py = e.clientY; if (ui.space) return;
   const [x, y] = viewPic(e), f = (0.5 * seen.height) / Math.tan(seen.fovY / 2); let best = 60 / innerHeight, id: typeof held = null; (world?.props() ?? []).forEach((p: any) => { if (p.id === undefined) return; const d = Math.hypot((p.pos[0] * f) / -p.pos[2] / seen!.width + 0.5 - x, ((-p.pos[1] * f) / -p.pos[2] / seen!.height + 0.5 - y) * (seen!.height / seen!.width)); if (d < Math.max(best, (p.radius * f) / -p.pos[2] / seen!.width)) { best = d; id = p.id; holdZ = -p.pos[2]; } });
-  if (id !== null) { held = id; world!.drag(id, ray(e, holdZ)); } else { held = 'orb'; auto = false; holdZ = Math.max(0.2, -orb[2]); goal = ray(e, holdZ); } });
-canvas.addEventListener('pointermove', e => { const dx = e.clientX - px, dy = e.clientY - py; px = e.clientX; py = e.clientY; if (!e.buttons || !seen) return; if (ui.space) { if (e.buttons & 2 || e.shiftKey) orbit.pan(dx, dy, innerHeight); else orbit.drag(dx, dy); return; } if (held === 'orb') goal = ray(e, holdZ); else if (held !== null) world?.drag(held, ray(e, holdZ)); });
+  if (id !== null) { held = id; world!.drag(id, ray(e, holdZ)); } else { held = 'orb'; mouse = e; auto = false; holdZ = Math.max(0.2, Math.min(-orb[2], front ? 9 : -head[2] - 0.1)); goal = carry(e); } });
+canvas.addEventListener('pointermove', e => { const dx = e.clientX - px, dy = e.clientY - py; px = e.clientX; py = e.clientY; if (!e.buttons || !seen) return; if (ui.space) { if (e.buttons & 2 || e.shiftKey) orbit.pan(dx, dy, innerHeight); else orbit.drag(dx, dy); return; } if (held === 'orb') { mouse = e; goal = carry(e); } else if (held !== null) world?.drag(held, ray(e, holdZ)); });
 const up = () => { canvas.classList.remove('held'); if (ui.space) orbit.release(); else if (held !== null && held !== 'orb') world?.drag(held, null); held = null; };
 canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
-canvas.addEventListener('wheel', e => { e.preventDefault(); if (ui.space) return orbit.zoom(e.deltaY * (e.ctrlKey ? 4 : 1)); auto = false; const z = Math.min(2.2, Math.max(0.18, -goal[2] * Math.exp(-e.deltaY * 0.0012))), k = z / -goal[2]; goal = inRoom([goal[0] * k, goal[1] * k, -z]); holdZ = -goal[2]; }, { passive: false });
+canvas.addEventListener('wheel', e => { e.preventDefault(); if (ui.space) return orbit.zoom(e.deltaY * (e.ctrlKey ? 4 : 1)); auto = false; const was = held === 'orb' ? holdZ : -goal[2], z = Math.min(2.2, Math.max(0.18, was * Math.exp(e.deltaY * 0.0012))), k = z / -goal[2]; front = z < -head[2] - 0.08 && (front || e.deltaY < 0);
+  if (held === 'orb' && mouse) { holdZ = z; goal = carry(mouse); } else { goal = inRoom([goal[0] * k, goal[1] * k, -z]); holdZ = -goal[2]; } }, { passive: false });
 canvas.addEventListener('dblclick', () => { if (ui.space) orbit.focus([-orb[0], orb[1], orb[2]]); else { auto = true; view.note('The light wanders on its own again'); } });
 addEventListener('keydown', e => { if ((e.target as HTMLElement).tagName === 'INPUT' && (e.target as HTMLInputElement).type !== 'range') return; if (e.metaKey || e.ctrlKey) return; const k = e.key.toLowerCase(), ball = 'qweyui'.indexOf(k);
   if (+k >= 1 && +k <= LOOKS.length) act.on('look', LOOKS[+k - 1].id); else if (k.length === 1 && ball >= 0 && !e.repeat) act.on('ball', ['rubber', 'steel', 'pingpong', 'water', 'glass', 'filament'][ball]); else if (k === 'b') ui.compare = true; else if (k === 'v') act.on('space'); else if (k === 'x') act.on('clear'); else if (k === 'm') act.on('mute'); else if (k === 'r') act.on('reset'); else if (k === 'f') orbit.frame(); else if (k === 'o') orbit.auto = !orbit.auto; else if (k === '?') document.querySelector<HTMLElement>('[data-a=keys]')!.click(); else if (k === 'enter' && document.activeElement === document.body) act.on('film'); });
