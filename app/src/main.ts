@@ -1,4 +1,4 @@
-import { LightEngine, LIVE, type Lamp } from '../../engine/engine.ts';
+import { LightEngine, LIVE, type Lamp } from '../../engine/engine.ts'; import { MirrorEngine } from '../../engine/mirror.ts';
 import { SHADERS } from './shaders.ts'; import { LOOKS, kelvin, vary } from './lights.ts'; import { buildUI, type UI } from './ui.ts'; import { Screen } from './view/screen.ts'; import { Orbit } from './view/orbit.ts';
 import type { BallKind, HandState, Hands, Perception, Seen, V3, World } from './types.ts';
 const q = new URLSearchParams(location.search), canvas = document.querySelector('canvas')!;
@@ -6,7 +6,7 @@ const START: UI = { look: 'orb', bright: 0, warm: 0.12, room: 0.4, muted: false,
 const ui: UI = { ...START }; const orbit = new Orbit();
 let world: World | null = null, hands: Hands | null = null, sound: any = null, handStates: HandState[] = [];
 let orb: V3 = [0.26, 0.05, -0.5], goal: V3 = [...orb], auto = true, autoT = 0, head: V3 = [0, 0, -0.65], held: 'orb' | number | null = null, seen: Seen | null = null, holdZ = 0.5, front = false, mouse: PointerEvent | null = null, colorTouched = false;
-const w = window as any; w.mirror = { ui, cam: () => structuredClone(orbit.now), state: () => ({ orb, goal, auto, head, held, frames, fps, seen: seen?.id, hands: handStates.length, lamps }) };
+const w = window as any; w.mirror = { ui, cam: () => structuredClone(orbit.now), state: () => ({ orb, goal, auto, head, held, frames, fps, seen: seen?.id, hands: handStates.length, lamps }), stats: () => eyes2?.stats() }; let eyes2: Perception | null = null;
 vary(Math.random()); let drawn: any[] = [], lamps: Lamp[] = [], frames = 0, fps = 0;
 /** Colour slider: candle orange -> white -> blue sky -> violet -> pink. */
 function hue(x: number): V3 { if (x < 0.55) return kelvin(1700 + (x / 0.55) ** 2 * 4800); const s: V3[] = [kelvin(6500), [0.45, 0.85, 2.4], [1.3, 0.25, 3.6], [2.9, 0.25, 1.1]]; const k = ((x - 0.55) / 0.45) * 3, i = Math.min(2, Math.floor(k)), f = k - i; return s[i].map((v, j) => v * (1 - f) + s[i + 1][j] * f) as V3; }
@@ -40,22 +40,23 @@ async function boot() {
   const screen = new Screen(device, canvas, SHADERS); video.muted = true; video.playsInline = true;
   if (q.has('gbuf')) eyes = await (await import('./gbufSource.ts')).gbufSource(device, `/data/gbuf/${q.get('gbuf')}`);
   else {
-    const P = await import('./perception/index.ts'); const loading = P.createPerception(device); let cam = false;
+    const P = await import('./perception/instant.ts'); const loading = P.createPerception(device); let cam = false;
     const tick = setInterval(async () => { const p = await Promise.race([loading, null]); if (!cam || halted) return; if (!p) view.gate('Learning to see you', 0.3); }, 400);
     try { const s = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 }, facingMode: 'user' }, audio: false }); if (off) { clearInterval(tick); return s.getTracks().forEach(t => t.stop()); } /* switched off while the camera was still opening */ video.srcObject = s; w.camera = s; running(true); s.getVideoTracks()[0].onended = () => { halted = true; running(false); view.gate('The camera went away. Plug it back in or free it in the other app.', -1, [['Try again', () => location.reload()]]); }; await video.play(); cam = true; }
     catch (e: any) { clearInterval(tick); if (off) return; const why = e?.name === 'NotAllowedError' ? 'The mirror needs your camera. Allow it from the icon in the address bar. The picture never leaves this Mac.' : e?.name === 'NotReadableError' ? 'Another app is using the camera. Close it, then try again.' : 'No camera found. Plug one in, or look around with the sample.'; return view.gate(why, -1, [['Try again', () => location.reload()], ['Use the sample', () => (location.search = '?gbuf=sample')]]); }
-    eyes = await loading; clearInterval(tick); if (off) return eyes.stop(); eyes.start(video); (eyes as any).onhalt = (again: () => void) => { halted = true; running(false); view.gate('The camera stopped. Click to start it again.', -1, [['Start the camera', () => { halted = false; running(true); view.gate('Starting the camera', 0.5); frames = 0; again(); }]]); };
+    eyes = eyes2 = await loading; clearInterval(tick); if (off) return eyes.stop(); eyes.start(video); (eyes as any).onhalt = (again: () => void) => { halted = true; running(false); view.gate('The camera stopped. Click to start it again.', -1, [['Start the camera', () => { halted = false; running(true); view.gate('Starting the camera', 0.5); frames = 0; again(); }]]); };
     import('./hands/index.ts').then(async m => { hands = await m.createHands(); if (off) return hands.stop(); hands.start(video, 0.73); }).catch(e => console.warn('hands', e));
   }
   import('./physics/index.ts').then(async m => { world = await m.createWorld(); world.on('hit', e => sound?.hit(e)); world.on('break', e => sound?.break(e)); if (seen) world.setRoom(seen); }).catch(e => console.warn('physics', e));
   import('./sound/index.ts').then(m => { sound = m.createSound(); addEventListener('pointerdown', () => sound.resume(), { once: true }); }).catch(e => console.warn('sound', e));
 
-  let engine: LightEngine | null = null, bodyId = -1, lastRoom = 0, last = performance.now(), shown = 0, busy = 0, slow = 0; const times: number[] = [];
+  let engine: LightEngine | MirrorEngine | null = null, bodyId = -1, lastRoom = 0, last = performance.now(), shown = 0, busy = 0, slow = 0; const times: number[] = [];
   const frame = (now: number) => {
     if (off) return; requestAnimationFrame(frame); const dt = Math.min(0.05, (now - last) / 1000); last = now;
     const s = eyes.latest(); if (!s) { if (!halted) view.gate(eyes.label || 'Learning to see you', 0.1 + 0.85 * eyes.progress); return; }
     if (busy > 2) return; // let the graphics chip catch up rather than queue delay
-    seen = s; if (!engine || engine.w !== s.width || engine.h !== s.height) engine = new LightEngine(device, SHADERS, s.width, s.height, { ...LIVE });
+    seen = s; if (!engine || engine.w !== s.width || engine.h !== s.height) engine = s.inputs.live ? new MirrorEngine(device, SHADERS, s.width, s.height, (eyes as any).triangles) : new LightEngine(device, SHADERS, s.width, s.height, { ...LIVE });
+    if (engine instanceof MirrorEngine) { s.inputs.roomColor = engine.roomColor; s.inputs.alpha = engine.alpha; }
     if (s.face) head = head.map((v, i) => v + ((s.face!.origin[i] - (i === 2 ? 0.07 : 0)) - v) * Math.min(1, dt * 6)) as V3;
     if (world && now - lastRoom > 1500) { lastRoom = now; world.setRoom(s); }
     if (world && s.id !== bodyId) { bodyId = s.id; world.setBody(s); }

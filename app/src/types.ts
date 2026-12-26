@@ -14,7 +14,7 @@ export interface Seen {
   /** Small CPU copies for the room and the physics. depth in metres, row-major. */
   cpu?: { w: number; h: number; depth: Float32Array; roomDepth: Float32Array; roomKnown: Uint8Array; alpha: Uint8Array };
 }
-/** app/src/perception/index.ts exports `createPerception(device): Promise<Perception>` */
+/** app/src/perception/instant.ts exports `createPerception(device): Promise<Perception>` */
 export interface Perception {
   start(video: HTMLVideoElement): void;
   latest(): Seen | null; // never blocks

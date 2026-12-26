@@ -1,6 +1,6 @@
 // Serves the built app on this Mac only, and runs the two slow helpers: "say it" (local claude) and the film renderer.
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { spawn } from 'node:child_process';
-const ROOT = import.meta.dirname, DIST = path.join(ROOT, 'app/dist'), PORT = +(process.env.PORT ?? 5130), films = new Map();
+const ROOT = import.meta.dirname, DIST = process.env.DIST ?? path.join(ROOT, 'app/dist'), PORT = +(process.env.PORT ?? 5130), films = new Map();
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', json: 'application/json', wasm: 'application/wasm', png: 'image/png', jpg: 'image/jpeg', svg: 'image/svg+xml', mp4: 'video/mp4' };
 const send = (r, code, o) => { r.writeHead(code, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); };
 const body = q => new Promise((ok, no) => { const p = []; let n = 0; q.on('data', d => { n += d.length; if (n > 400e6) { no(new Error('too large')); q.destroy(); } p.push(d); }).on('end', () => ok(Buffer.concat(p))).on('error', no); });
@@ -21,7 +21,4 @@ http.createServer(async (q, r) => {
     r.writeHead(200, { 'content-type': TYPES[path.extname(f).slice(1)] ?? 'application/octet-stream', 'content-length': fs.statSync(f).size, 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless', 'cache-control': 'no-cache' }); fs.createReadStream(f).pipe(r);
   } catch (e) { if (!r.headersSent) send(r, 500, { error: e.message }); }
 }).listen(PORT, '127.0.0.1', () => console.log(`Light mirror: http://localhost:${PORT}`));
-// The seeing helper: large networks on the Neural Engine, on 127.0.0.1:5132. It stops with this server, and comes back if it falls over.
-let helper = null, falls = 0, closing = false; const HELPER = path.join(ROOT, 'helper/start.sh');
-function see() { if (closing || !fs.existsSync(HELPER) || !fs.existsSync(path.join(ROOT, 'data/models/coreml/david512.mlpackage'))) return; const t = Date.now(); helper = spawn(HELPER, [], { cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit'] }); helper.on('error', e => console.log(`Seeing helper: ${e.message}`)); helper.on('close', () => { helper = null; falls = Date.now() - t > 60000 ? 0 : falls + 1; if (falls < 5) setTimeout(see, 1000 * falls + 500); else console.log('The seeing helper keeps stopping, so the live mirror cannot see. Close this window and open start.command again.'); }); }
-const stop = () => { closing = true; helper?.kill(); process.exit(0); }; for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, stop); see();
+const stop = () => process.exit(0); for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, stop);

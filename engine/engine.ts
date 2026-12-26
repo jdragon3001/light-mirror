@@ -24,6 +24,7 @@ export interface Inputs {
   roomColor: GPUTexture; // linear light, empty room
   roomGeo: GPUTexture;  // rgba16float normal xyz, depth
   id?: number;          // camera frame number: same id = same camera frame drawn again, so grain and noise history hold still
+  live?: any;           // instant.ts: the face points and outline of this same picture, for mirror.ts
   clean?: GPUTexture;   // filled in by the camera model: the picture's light without its noise
 }
 
@@ -74,6 +75,16 @@ export class LightEngine {
     let bw = w / 2, bh = h / 2;
     for (let i = 0; i < 7 && Math.min(bw, bh) >= 4; i++, bw /= 2, bh /= 2) { this.blD.push(g.tex(bw, bh)); this.blU.push(g.tex(bw, bh)); }
   }
+  /** The lamps' bodies and the balls, drawn on their own; mirror.ts uses it without the rest of this engine. */
+  static propDrawer(device: GPUDevice, g: Gpu) {
+    const inst = device.createBuffer({ size: 80 * 640, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }), mk = (a: Float32Array | Uint32Array, u: number) => { const b = device.createBuffer({ size: a.byteLength, usage: u | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, a as any); return b; };
+    const names = ['ball', 'shard', 'rod', ...Object.keys(LAMP_MESHES)], most = (k: string) => (k === 'rod' ? 360 : k === 'ball' || k === 'shard' ? 100 : k === 'balloon' ? 24 : 3), meshes = [sphereMesh(), shardMesh(), rodMesh(), ...Object.values(LAMP_MESHES).map(f => f())].map(m => ({ vb: mk(new Float32Array(m.v), GPUBufferUsage.VERTEX), ib: mk(new Uint32Array(m.i), GPUBufferUsage.INDEX), count: m.i.length }));
+    return (enc: GPUCommandEncoder, bind: any, target: GPUTexture, props: Prop[]) => {
+      let first = 0; const all: Prop[] = [], runs = names.map((k, i) => { const p = props.filter(p => (p.shape ?? 'ball') === k).slice(0, most(k)), r = { ...meshes[i], first, n: p.length }; first += p.length; all.push(...p); return r; }), iu = new Float32Array(Math.max(1, all.length) * 20);
+      all.forEach((p, i) => { const b = p.basis ?? [p.radius, 0, 0, 0, p.radius, 0, 0, 0, p.radius]; iu.set([b[0], b[1], b[2], p.pos[0], b[3], b[4], b[5], p.pos[1], b[6], b[7], b[8], p.pos[2], ...p.color, 1, p.kind, p.rough, p.extra ?? 0, p.variant ?? 0], i * 20); });
+      device.queue.writeBuffer(inst, 0, iu); g.draw(enc, 'props', { ...bind, inst }, target, target, runs); };
+  }
+  declare drawProps: ReturnType<typeof LightEngine.propDrawer>;
   private fill(v: number[]) { const b = this.g.uniform(v.length * 4); this.device.queue.writeBuffer(b, 0, new Float32Array(v)); return b; }
   private mesh(m: { v: number[]; i: number[] }) { const mk = (a: Float32Array | Uint32Array, u: number) => { const b = this.device.createBuffer({ size: a.byteLength, usage: u | GPUBufferUsage.COPY_DST }); this.device.queue.writeBuffer(b, 0, a as any); return b; };
     return { vb: mk(new Float32Array(m.v), GPUBufferUsage.VERTEX), ib: mk(new Uint32Array(m.i), GPUBufferUsage.INDEX), count: m.i.length }; }
