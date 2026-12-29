@@ -16,7 +16,7 @@ P1="every control on the sample page"; P2="the live mirror on a made-up webcam"
 if [[ $P1 == *$only* || $P2 == *$only* ]]; then
   if [ ! -d "/Applications/Google Chrome.app" -a ! -d "$HOME/Applications/Google Chrome.app" ]; then echo "skip  the pages: need Google Chrome"
   else
-    (cd app && npx vite build --logLevel warn --outDir ../out/test-dist --emptyOutDir) || exit 1
+    (cd app && npx vite build --logLevel error --outDir ../out/test-dist --emptyOutDir) || exit 1
     DIST=$PWD/out/test-dist node server.mjs >/dev/null & S=$!; trap "kill $S 2>/dev/null" EXIT INT TERM; for i in {1..50}; do curl -s -o /dev/null http://localhost:$PORT/ && break; sleep .1; done
     run $P1 node tools/check_controls.mjs "http://localhost:$PORT/?gbuf=sample" controls
     if ! command -v ffmpeg >/dev/null; then echo "skip  $P2: needs ffmpeg (brew install ffmpeg)"

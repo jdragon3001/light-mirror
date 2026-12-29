@@ -7,7 +7,7 @@ command -v node >/dev/null || { echo "Node is missing. Install it from nodejs.or
 [ -d node_modules/tsx ] || { echo "First start: fetching parts"; npm ci --no-audit --no-fund || exit 1; }
 [ -d app/node_modules/vite ] || (cd app && npm ci --no-audit --no-fund) || exit 1
 tools/get-models.sh --check || tools/get-models.sh || echo "Some models are missing. The sample still works; the camera will not."
-[ app/dist/index.html -nt app/src/main.ts ] && [ -z "$(find engine app/src app/index.html -newer app/dist/index.html -type f | head -1)" ] || (cd app && npx vite build --logLevel warn) || { echo "The app could not be built."; read -k1; exit 1; }
+[ app/dist/index.html -nt app/src/main.ts ] && [ -z "$(find engine app/src app/index.html -newer app/dist/index.html -type f | head -1)" ] || (cd app && npx vite build --logLevel error) || { echo "The app could not be built."; read -k1; exit 1; }
 open_it() { [ -n "$NO_OPEN" ] || open -a "Google Chrome" $U; }
 # A server from before the last update does not know the new parts, so it is replaced and not reused.
 old=$(lsof -tnP -iTCP:$PORT -sTCP:LISTEN 2>/dev/null | head -1)
