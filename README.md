@@ -4,6 +4,8 @@ Your webcam becomes a mirror, and you carry a lamp round your head. It lights yo
 
 ![An invented man lit by a glowing orb beside his head](docs/picture.jpg)
 
+A short film: [out/film.mp4](out/film.mp4).
+
 **What you can do**
 - Drag the lamp with the mouse, or pinch it with your fingers. Scroll moves it nearer or behind you.
 - Pick another lamp: bulb, candle, neon, storm and more. Dim the room, change warmth and strength.
@@ -65,4 +67,4 @@ Long jobs go through `tools/heavy`. On a shared computer, set `HEAVY` to a queue
 - **Distances in the room** can be 8 to 38 cm off, so a ball may bounce beside your real desk.
 
 ## Licence
-MIT, see [LICENSE](LICENSE). Some parts have other terms, listed in [CREDITS.md](CREDITS.md). The most important: **MoGe-2, which only Film uses, may not be used commercially**.
+MIT, see [LICENSE](LICENSE). Some parts have other terms, listed in [CREDITS.md](CREDITS.md). The most important: **MoGe-2, which only Film uses, may not be used commercially**, and the people in the film come from Microsoft's VCD2 dataset.
