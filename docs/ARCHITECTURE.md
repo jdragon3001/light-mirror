@@ -1,9 +1,10 @@
-# Light mirror: architecture (lead's contract, v1)
+# Light mirror: architecture
 
 One light engine, written once in TypeScript + WGSL under `engine/`, runs in two hosts:
-- **Live**: Chrome with WebGPU (or a native shell if the bake-off says so).
+- **Live**: Chrome with WebGPU.
 - **Film**: Node with the `webgpu` npm package (Dawn), the same engine files, better inputs, more samples.
-So Film and Live cannot drift apart in look. If Dawn-in-Node fails, Film drives headless Chrome instead.
+The sample page and Film share `engine/engine.ts`. Since 26 December 2026 the live mirror uses the lighter `engine/mirror.ts`, which only brightens the camera's own pixels.
+`Float16Array` data must be passed to `writeTexture` as `Uint8Array` bytes, or Dawn refuses it.
 
 ## The physics
 Light adds. `with_lamp = without_lamp * room_dim + lamp_only`, all in linear light.

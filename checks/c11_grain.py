@@ -1,5 +1,5 @@
 """C11: grain in newly lit places matches this camera's own at that brightness: strength, size and colour within 15%, new every frame.
-Run from the project root: ../../plans/tools/heavy --kind cpu --mem 6 -- .venv/bin/python checks/c11_grain.py [clip ...]   (needs data/vcd2, see data/SOURCES.md)
+Run from the project root: tools/heavy --kind cpu --mem 6 -- .venv/bin/python checks/c11_grain.py [clip ...]   (needs data/vcd2, see CREDITS.md)
 The engine learns the noise from every other 128-pixel strip of the first 38 frames. This judge has its own measuring code (tools/camera/truth.py)
 and looks only at the other strips of later frames: there it compares the output, at its new brightness, with the untouched camera at that same brightness."""
 import sys, os, json, subprocess, glob, numpy as np

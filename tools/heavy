@@ -1,0 +1,6 @@
+#!/bin/sh
+# Runs a long job. On a shared computer set HEAVY to a queue program with the same options; without one the job simply starts.
+#   tools/heavy --kind gpu --mem 6 --max-min 20 -- npx tsx tools/film.ts clip.mp4 out/x.mp4
+q=${HEAVY:-$(cd "$(dirname "$0")/.." && pwd)/../../plans/tools/heavy}
+[ -x "$q" ] && exec "$q" "$@"
+while [ $# -gt 0 ]; do a=$1; shift; [ "$a" = -- ] && break; done; exec "$@"

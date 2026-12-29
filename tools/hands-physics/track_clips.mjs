@@ -1,5 +1,5 @@
 // Runs the app's real hand finder (worker, model, tracker) on clips in Chrome and saves what it saw.
-// ../../plans/tools/heavy --kind gpu --mem 3 -- node tools/hands-physics/track_clips.mjs c01_u3_1 [seconds]
+// tools/heavy --kind gpu --mem 3 -- node tools/hands-physics/track_clips.mjs c01_u3_1 [seconds]
 import { chromium } from '../../node_modules/playwright-core/index.mjs'; import fs from 'node:fs';
 const [clips, secs = '12'] = process.argv.slice(2); const b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=metal', '--autoplay-policy=no-user-gesture-required'] });
 try { for (const c of clips.split(',')) {

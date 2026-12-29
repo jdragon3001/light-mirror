@@ -1,1 +1,26 @@
-{"name":"light-mirror","private":true,"type":"module","scripts":{"film":"tsx tools/film.ts"},"dependencies":{"@webgpu/types":"^0.1.74","playwright-core":"^1.66.1","pngjs":"^7.0.0","tsx":"^4.23.16","typescript":"^7.1.2","webgpu":"^0.6.2"},"devDependencies":{"@types/node":"^26.6.12"}}
+{
+  "name": "light-mirror",
+  "version": "1.0.0",
+  "description": "A webcam mirror with a lamp you can carry round your head",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "setup": "npm ci && npm ci --prefix app && tools/get-models.sh && npm run build",
+    "build": "npm run build --prefix app",
+    "start": "node server.mjs",
+    "test": "./test.sh",
+    "test:camera": "node tools/check_controls.mjs http://localhost:5130/ camera",
+    "film": "tsx tools/film.ts"
+  },
+  "dependencies": {
+    "@webgpu/types": "^0.1.74",
+    "playwright-core": "^1.66.1",
+    "pngjs": "^7.0.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "webgpu": "^0.6.2"
+  },
+  "devDependencies": { "@types/node": "^26.6.12" }
+}

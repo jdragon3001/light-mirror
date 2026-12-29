@@ -12,7 +12,7 @@ export async function createPerception(device: GPUDevice): Promise<Perception & 
   const farF = new Euro(0.8, 0.8), turnF = new Euro(3, 2), wallF = new Euro(0.1, 0);
   const got = (kind: 'face' | 'parts') => (m: any) => { if (!now || m.id !== now.id) return; (now as any)[kind] = m; if (now.face && now.parts) publish(); };
   const workers = Promise.all([boot('face', got('face')), boot('parts', got('parts'))]);
-  const me: any = { progress: 0.3, label: 'Learning to see you', triangles: [], start, latest: () => out, stats: () => ({ ...ms, shown, skipped }), stop() { run++; keeper?.stop(); for (const s of [now, next]) s?.f.close(); now = next = null; video = null; workers.then(w => w.forEach(x => x.terminate())); } };
+  const me: any = { progress: 0.3, label: 'Learning to see you', triangles: [], start, latest: () => out, stats: () => ({ ...ms, shown, skipped, asked: id, reopened: keeper?.reopened ?? 0 }), stop() { run++; keeper?.stop(); for (const s of [now, next]) s?.f.close(); now = next = null; video = null; workers.then(w => w.forEach(x => x.terminate())); } };
   const [faceW, partsW] = await workers; me.triangles = edges.reduce((a, _, i) => (i % 3 ? a : [...a, [edges[i][0], edges[i + 1][0], edges[i + 2][0]]]), [] as number[][]); me.progress = 0.95; me.label = 'Looking for you';
 
   function start(v: HTMLVideoElement) {

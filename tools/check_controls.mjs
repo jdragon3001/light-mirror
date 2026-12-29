@@ -1,7 +1,7 @@
-// Presses every control as a person would and proves each one changes what it should. node tools/check_controls.mjs [url] [camera]
-// With 'camera' only the camera rules run. The camera is Chrome's own fake one, never the real webcam; the shape networks are left out.
+// Presses every control as a person would and proves each one changes what it should. node tools/check_controls.mjs [url] [camera | controls]
+// With 'camera' only the camera rules run, with 'controls' everything else. The camera is Chrome's own fake one, never the real webcam.
 import { chromium } from 'playwright-core'; import fs from 'node:fs';
-const url = process.argv[2] ?? 'http://localhost:5131/?gbuf=synth';
+const url = process.argv[2] ?? 'http://localhost:5131/?gbuf=sample';
 const b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=metal', '--enable-unsafe-webgpu', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
 const p = await b.newPage({ viewport: { width: 1280, height: 720 } }); const errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('console', m => m.type() === 'error' && errs.push(m.text()));
 const rows = []; const ok = (n, v, d = '') => { rows.push([n, !!v, d]); console.log(`${v ? 'pass' : 'FAIL'}  ${n}  ${d}`); };
@@ -27,7 +27,7 @@ if (process.argv[3] !== 'camera') try {
   await p.keyboard.press('m'); c = await st(); ok('M mutes', c.ui.muted); await p.keyboard.down('b'); await wait(60); c = await st(); ok('B compares', c.ui.compare); await p.keyboard.up('b'); c = await st(); ok('B lets go', !c.ui.compare);
   await p.keyboard.press('?'); ok('? shows the keys', await p.locator('#keys.on').count()); ok('no console errors', !errs.length, [...new Set(errs)].slice(0, 4).join(' | '));
 } catch (e) { ok('run finished', false, e.message); }
-await p.close(); await camera().catch(e => ok('camera rules finished', false, e.message)); await b.close();
+await p.close(); if (process.argv[3] !== 'controls') await camera().catch(e => ok('camera rules finished', false, e.message)); await b.close();
 process.exit(rows.every(r => r[1]) ? 0 : 1);
 
 /** The camera may be opened again by the page only while the person has it on. `die()` freezes the feed while its track still says "live". */
@@ -35,7 +35,6 @@ async function camera() {
   const STOPPED = 'The camera stopped. Click to start it again.', gate = q => q.evaluate(() => document.querySelector('#gate').classList.contains('off') ? '' : document.querySelector('#gate p').textContent), calls = q => q.evaluate(() => window.cam.calls);
   const open = async () => {
     const c = await b.newContext({ viewport: { width: 1280, height: 720 }, permissions: ['camera'] }), q = await c.newPage();
-    await q.route(/perception\/worker\.ts|assets\/worker-/, r => r.fulfill({ contentType: 'text/javascript', headers: { 'Cross-Origin-Embedder-Policy': 'credentialless', 'Cross-Origin-Resource-Policy': 'same-origin' }, body: "onmessage = e => { if (e.data.kind === 'boot') postMessage({ kind: 'ready', nets: [{ w: 512, h: 512 }] }); };" }));
     await q.addInitScript(() => { const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); const cam = (window.cam = { calls: 0, born: true, now: null, on: () => cam.now?.track.readyState === 'live' });
       navigator.mediaDevices.getUserMedia = async o => { cam.calls++; const s = await real(o), v = document.createElement('video'); v.muted = true; v.srcObject = s; await v.play(); const k = document.createElement('canvas'); k.width = 640; k.height = 360; const x = k.getContext('2d'), me = { alive: cam.born }; let n = 0; const draw = () => { x.drawImage(v, 0, 0, 640, 360); x.fillRect(n++ % 640, 0, 9, 9); }; draw(); setInterval(() => me.alive && draw(), 33);
         cam.real = s; const out = k.captureStream(30); me.track = out.getVideoTracks()[0]; me.stream = out; const stop = me.track.stop.bind(me.track); me.track.stop = () => { stop(); s.getTracks().forEach(t => t.stop()); }; cam.now = me; return out; };
@@ -54,7 +53,7 @@ async function camera() {
   q = await open(); await q.context().clearPermissions(); await q.evaluate(() => { navigator.permissions.query = async () => ({ state: 'denied' }); }); await die(q); ok('camera: not opened without permission', await asks(q) && await calls(q) === 1); await q.context().close();
   q = await open(); await q.evaluate(() => { window.cam.now.alive = false; window.cam.now.track.dispatchEvent(new Event('ended')); }); await q.waitForTimeout(8000); ok('camera: not opened after it was unplugged', await calls(q) === 1 && /went away/.test(await gate(q)), await gate(q)); await q.context().close();
   q = await open(); await q.evaluate(() => window.perception.stop()); await die(q); await q.waitForTimeout(8000); ok('camera: not opened after stop', await calls(q) === 1); await q.context().close();
-  q = await open(); await die(q); await q.goto(url.split('?')[0] + '?gbuf=synth'); await q.waitForTimeout(8000); ok('camera: never touched with the sample', await calls(q) === 0); await q.context().close();
+  q = await open(); await die(q); await q.goto(url.split('?')[0] + '?gbuf=sample'); await q.waitForTimeout(8000); ok('camera: never touched with the sample', await calls(q) === 0); await q.context().close();
 
   const ended = a => a.length === 2 && a.every(x => x === 'ended'), off = q => q.evaluate(() => ({ text: document.querySelector('#gate p').textContent, up: !document.querySelector('#gate').classList.contains('off'), buttons: [...document.querySelectorAll('button')].filter(b => b.checkVisibility()).map(b => b.textContent), stop: getComputedStyle(document.querySelector('#stop')).display !== 'none' }));
   q = await open(); await q.waitForTimeout(5000); const seen = await q.evaluate(() => { const b = document.querySelector('#stop'), r = b.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b && getComputedStyle(b).opacity === '1'; }); ok('stop: the button is in plain sight, also when the controls have faded', seen); fs.mkdirSync('out/checks', { recursive: true }); await q.screenshot({ path: 'out/checks/stop_on.png' });

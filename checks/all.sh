@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Runs every check there is and saves what each one printed to out/checks. All go through the shared queue, one person at a time, so that no job holds the chip long.
 # all.sh [part of a name]   runs only the checks whose name holds it. SOAK=15 is the length of the speed run in minutes; SOAK=0 leaves it out and counts it as failed.
-cd "${0:A:h}/.." ; mkdir -p out/checks/all; H=../../plans/tools/heavy; fail=0; P=.venv/bin/python; T=(npx tsx)
+cd "${0:A:h}/.." ; mkdir -p out/checks/all; H=tools/heavy; fail=0; P=.venv/bin/python; T=(npx tsx)
 one() { local n=$1; shift; [[ $n == *$only* ]] || return; if "$@" > out/checks/all/$n.txt 2>&1; then echo "pass  $n"; else echo "FAIL  $n  (out/checks/all/$n.txt)"; fail=1; fi }
 gpu=($H --kind gpu --mem 6 --max-min 20 --); quick=($H --kind quick --mem 4 --max-min 5 --); only=${1:-}
 echo "$(git rev-parse --short HEAD) $(date)"

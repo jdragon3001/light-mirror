@@ -1,6 +1,6 @@
-// Opens the mirror the way he does: start.command from a clean stop, then the sample, every control and reset, and the live mirror on a
-// recorded clip as the camera. node tools/check_start.mjs [cam.mjpeg]. Ports 5130 and 5132 must be free. It leaves the server running (out/server.pid).
-// `open` is replaced for this run, because his own Chrome would switch on the real camera.
+// Opens the mirror the way a person does: start.command from a clean stop, then the sample, every control and reset, and the live mirror on a
+// recorded clip as the camera. node tools/check_start.mjs [cam.mjpeg]. Port 5130 must be free. It leaves the server running (out/server.pid).
+// `open` is replaced for this run, because the real Chrome would switch on the real camera.
 import { spawn, spawnSync } from 'node:child_process'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { chromium } from 'playwright-core';
 const cam = path.resolve(process.argv[2] ?? 'data/cam/1e961d9c30a8.mjpeg'), rows = [], ok = (n, v, d = '') => { rows.push(!!v); console.log(`${v ? 'pass' : 'FAIL'}  ${n}  ${d}`); }, up = u => fetch(u).then(r => r.ok, () => false), rest = ms => new Promise(r => setTimeout(r, ms));
 if (await up('http://localhost:5130')) { console.log('FAIL  something still runs on 5130: stop it first'); process.exit(1); }

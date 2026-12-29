@@ -1,6 +1,6 @@
 # Ideas: 30 more things the light mirror could do
 
-Ranked by "he says no way" per effort, best first. **TOP** marks the six to build. Effort: S is a preset or a gesture, M is a new piece, L is a project. These are untested guesses, and all of them wait for the core light to be excellent.
+Ranked by surprise for the effort, best first. "He" is the person at the mirror. **TOP** marks the six to try first. Effort: S is a preset or a gesture, M is a new piece, L is a project. These are untested guesses, and all of them wait for the core light to be excellent.
 
 1. **TOP, S. Lights out.** He sweeps his palm down and the real room falls dark, leaving only the orb on his face and wall.
    Turn the engine's room_dim near zero and keep the sphere light; all the grain and exposure work then shows. Why top: the biggest jump for the least code, and it makes every other idea look twice as real.
@@ -9,11 +9,11 @@ Ranked by "he says no way" per effort, best first. **TOP** marks the six to buil
 3. **TOP, S. Blow out the candle.** The orb is a flame; he puckers and blows, it gutters, dies to an ember and smoke, and the room goes dark. A finger snap relights it.
    Lip shape from the face mesh (no microphone), flicker drives light position and power, snap is a hand pose. Why top: it feels like the mirror noticed him.
 4. **TOP, S. Throw the sun.** He hurls a glowing ball; it lights the wall, desk and his face as it flies, and every shadow swings with each bounce.
-   A physics ball that is also the sphere light; nothing new. Why top: it joins the plan's two experiences into one moment.
+   A physics ball that is also the sphere light; nothing new. Why top: it joins the light and the balls into one moment.
 5. **TOP, S. Your shadow stays behind.** He squeezes the orb, it flashes, and he steps away leaving his shadow frozen in glowing paint on the wall.
    Save one frame's wall-plane visibility as a texture and fade it slowly. Why top: it looks impossible and costs one buffer.
 6. **TOP, M. Touch a thing, it becomes a lamp.** He taps his real mug and it glows from inside, lighting his hand, desk and face.
-   Fingertip plus depth picks the region, which becomes emissive, lit as a few small sphere lights. Why top: his own object changes, the surest "no way" here (needs a clean cut-out).
+   Fingertip plus depth picks the region, which becomes emissive, lit as a few small sphere lights. Why top: his own object changes, the surest surprise here (needs a clean cut-out).
 7. S. **Two colours from one.** He pulls the orb apart into red and blue; his nose throws two coloured shadows that cross.
    Two sphere lights, pinch points set their places.
 8. S. **Set it down.** He puts the orb on the desk and it stays there, a lamp he can lean over and around.

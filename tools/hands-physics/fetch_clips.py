@@ -1,5 +1,5 @@
 # Pull single clips out of the CC BY 4.0 Zenodo zip by range request, and store them as small mp4. Args: classes, users, takes.
-# Shared Mac: run only through ../../plans/tools/heavy --kind cpu --mem 2 -- (one clip at a time, first 12 s, 4 threads).
+# Shared Mac: run only through tools/heavy --kind cpu --mem 2 -- (one clip at a time, first 12 s, 4 threads).
 # uv run --no-project --with remotezip python tools/hands-physics/fetch_clips.py 1,2 3,4 1
 import remotezip, sys, os, subprocess
 from concurrent.futures import ThreadPoolExecutor
