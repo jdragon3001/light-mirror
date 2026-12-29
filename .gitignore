@@ -2,7 +2,6 @@ node_modules/
 .venv/
 data/
 out/*
-!out/film.mp4
 *.onnx
 *.mlpackage
 __pycache__/

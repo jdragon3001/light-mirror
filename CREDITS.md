@@ -5,10 +5,9 @@ The code is MIT (LICENSE). These parts keep their own terms.
 ## In this repository
 | What | Where | Author and source | Licence |
 |---|---|---|---|
-| The people in the film | `out/film.mp4` | Microsoft Video Conferencing Dataset 2 (VCD2), [github.com/microsoft/VCD](https://github.com/microsoft/VCD). Five recordings, changed here: new light, cropped, captions added | Community Data License Agreement, Permissive 2.0 ([docs/CDLA-Permissive-2.0.txt](docs/CDLA-Permissive-2.0.txt)) |
 | The sample scene and the README picture | `samples/gbuf/sample`, `docs/picture.jpg` | rendered here with `tools/blender`. The man is invented (MakeHuman, CC0); the furniture is from Poly Haven (CC0) | CC0 parts, the rest MIT |
 
-The film shows real people who recorded themselves for that dataset. The sample and the picture show nobody real.
+The sample and the picture show nobody real.
 
 ## Fetched by `tools/get-models.sh`, not stored here
 | What | Used by | Licence |
